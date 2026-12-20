@@ -1,0 +1,215 @@
+"""실시간 왼얼/오얼 판별 데모 (웹캠).
+
+    python demo/live_side.py              # 기본 카메라
+    python demo/live_side.py --camera 1   # 다른 카메라
+    python demo/live_side.py --video clip.mp4
+
+키: q/ESC 종료 · m 거울 보기 켜기/끄기 · 스페이스 현재 프레임+특징 저장(outputs/captures)
+
+화면은 셀카처럼 거울 반전해서 보여주지만, 판별은 반전 전 원본 프레임으로 한다.
+(왼얼 = 본인 왼쪽 뺨이 카메라에 더 보이는 상태)
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from khuda_cv.face import FaceAnalyzer, left_probability, side_label  # noqa: E402
+
+FONT_CANDIDATES = [
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",          # macOS
+    "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+    "C:/Windows/Fonts/malgun.ttf",                          # Windows
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",      # Linux
+]
+EN = {"정면": "FRONT", "왼얼": "LEFT", "오얼": "RIGHT", "살짝": "slight", "중간": "mid", "많이": "strong"}
+
+COL_LEFT = (80, 170, 255)   # BGR 주황 계열
+COL_RIGHT = (255, 160, 60)  # BGR 파랑 계열
+COL_FRONT = (200, 200, 200)
+
+
+class TextDrawer:
+    """한글 출력용 (OpenCV 기본 글꼴은 한글 불가). 글꼴이 없으면 영어로 대체."""
+
+    def __init__(self):
+        self.font = None
+        try:
+            from PIL import ImageFont
+            for p in FONT_CANDIDATES:
+                if Path(p).exists():
+                    self._IF = ImageFont
+                    self.path = p
+                    self.font = {}
+                    break
+        except ImportError:
+            pass
+
+    def _f(self, size):
+        if size not in self.font:
+            self.font[size] = self._IF.truetype(self.path, size)
+        return self.font[size]
+
+    def put(self, img, items):
+        """items: [(text, (x,y), size, bgr)] — 한 번에 그려서 PIL 변환을 1회로."""
+        if self.font is None:
+            for text, (x, y), size, col in items:
+                for k, v in EN.items():
+                    text = text.replace(k, v)
+                cv2.putText(img, text, (x, y + size), cv2.FONT_HERSHEY_SIMPLEX, size / 32, col, 2, cv2.LINE_AA)
+            return img
+        from PIL import Image, ImageDraw
+        ys = [y for _, (_, y), _, _ in items]
+        y0 = max(min(ys) - 4, 0)
+        y1 = min(max(y + s for (_, (_, y), s, _) in items) + 10, img.shape[0])
+        roi = Image.fromarray(cv2.cvtColor(img[y0:y1], cv2.COLOR_BGR2RGB))
+        d = ImageDraw.Draw(roi)
+        for text, (x, y), size, col in items:
+            d.text((x, y - y0), text, font=self._f(size), fill=(col[2], col[1], col[0]))
+        img[y0:y1] = cv2.cvtColor(np.asarray(roi), cv2.COLOR_RGB2BGR)
+        return img
+
+
+class EMA:
+    def __init__(self, a=0.35):
+        self.a, self.v = a, None
+
+    def __call__(self, x):
+        x = np.asarray(x, dtype=np.float64)
+        self.v = x if self.v is None else self.a * x + (1 - self.a) * self.v
+        return self.v
+
+    def reset(self):
+        self.v = None
+
+
+def draw_gauge(img, p_left, x, y, w, h):
+    """오얼(왼쪽 끝) ←→ 왼얼(오른쪽 끝) 막대. 거울 화면에서 고개를 본인 오른쪽으로 돌리면(왼얼) 오른쪽으로 감."""
+    cv2.rectangle(img, (x, y), (x + w, y + h), (60, 60, 60), -1)
+    mid = x + w // 2
+    pos = int(x + p_left * w)
+    col = COL_LEFT if p_left > 0.5 else COL_RIGHT
+    cv2.rectangle(img, (min(mid, pos), y), (max(mid, pos), y + h), col, -1)
+    cv2.line(img, (mid, y - 4), (mid, y + h + 4), (255, 255, 255), 1)
+    cv2.circle(img, (pos, y + h // 2), h // 2 + 3, (255, 255, 255), -1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--video", type=str, help="웹캠 대신 영상 파일")
+    ap.add_argument("--width", type=int, default=1280)
+    ap.add_argument("--no-mesh", action="store_true", help="랜드마크 점 숨기기")
+    args = ap.parse_args()
+
+    if args.video:
+        cap = cv2.VideoCapture(args.video)
+    else:
+        backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
+        cap = cv2.VideoCapture(args.camera, backend)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    if not cap.isOpened():
+        sys.exit("카메라를 열 수 없음. macOS: 시스템 설정 > 개인정보 보호 및 보안 > 카메라 에서 "
+                 "VS Code(또는 터미널) 허용 후 VS Code 재시작.")
+
+    cap_dir = ROOT / "outputs" / "captures"
+    td = TextDrawer()
+    smooth = EMA()
+    mirror_view = True
+    t0 = time.monotonic()
+    last_ts = -1
+    fps, t_prev = 0.0, time.monotonic()
+    win = "KHUDA - left/right face (q: quit)"
+
+    with FaceAnalyzer(video=True) as fa:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            ts = int((time.monotonic() - t0) * 1000)
+            ts = max(ts, last_ts + 1)  # VIDEO 모드는 타임스탬프가 단조 증가해야 함
+            last_ts = ts
+
+            r = fa.analyze(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), ts)
+            h, w = frame.shape[:2]
+            view = cv2.flip(frame, 1) if mirror_view else frame.copy()
+
+            texts = []
+            if r is None:
+                smooth.reset()
+                texts.append(("얼굴을 찾는 중…", (20, 20), 34, (255, 255, 255)))
+            else:
+                yaw, pitch, roll = smooth([r.yaw, r.pitch, r.roll])
+                side, label = side_label(yaw)
+                p_left = left_probability(yaw)
+                col = {"left": COL_LEFT, "right": COL_RIGHT}.get(side, COL_FRONT)
+
+                if not args.no_mesh:
+                    pts = r.landmarks_px[:, :2].copy()
+                    if mirror_view:
+                        pts[:, 0] = w - 1 - pts[:, 0]
+                    for px, py in pts.astype(int):
+                        cv2.circle(view, (px, py), 1, col, -1, cv2.LINE_AA)
+
+                panel_h = 190
+                overlay = view.copy()
+                cv2.rectangle(overlay, (0, 0), (w, panel_h), (20, 20, 20), -1)
+                view = cv2.addWeighted(overlay, 0.6, view, 0.4, 0)
+
+                texts += [
+                    (label, (20, 14), 56, col),
+                    (f"yaw {yaw:+5.1f}°   pitch {pitch:+5.1f}°   roll {roll:+5.1f}°", (20, 84), 24, (235, 235, 235)),
+                    (f"왼얼 점수 {p_left * 100:3.0f}   |   오얼 점수 {(1 - p_left) * 100:3.0f}", (20, 116), 24, (235, 235, 235)),
+                ]
+                f = r.features
+                if abs(yaw) < 20:
+                    asym = (f"비대칭 지수 {f['asym_index']:.3f}   눈 크기 L/R {f['eye_open_ratio_LR']:.2f}   "
+                            f"입꼬리 L-R {f['mouth_tilt_LR']:+.3f}")
+                else:
+                    asym = "비대칭 지수: 정면(|yaw|<20°)에서만 계산"
+                texts.append((asym, (20, 146), 20, (180, 180, 180)))
+                gx = max(w - 360, 300)
+                draw_gauge(view, p_left, gx, 40, 320, 18)
+                texts += [("오얼", (gx - 4, 66), 20, COL_RIGHT), ("왼얼", (gx + 292, 66), 20, COL_LEFT)]
+
+            now = time.monotonic()
+            fps = 0.9 * fps + 0.1 * (1.0 / max(now - t_prev, 1e-6))
+            t_prev = now
+            texts.append((f"{fps:4.1f} fps  ·  m 거울  ·  space 저장  ·  q 종료", (20, h - 34), 18, (200, 200, 200)))
+            view = td.put(view, texts)
+            cv2.imshow(win, view)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            if key == ord("m"):
+                mirror_view = not mirror_view
+            if key == ord(" ") and r is not None:
+                cap_dir.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                cv2.imwrite(str(cap_dir / f"{stamp}.jpg"), frame)  # 원본(반전 안 함)
+                csv_path = cap_dir / "captures.csv"
+                row = {"file": f"{stamp}.jpg", **r.features, "side": r.side}
+                new = not csv_path.exists()
+                with open(csv_path, "a", newline="") as fp:
+                    wr = csv.DictWriter(fp, fieldnames=list(row))
+                    if new:
+                        wr.writeheader()
+                    wr.writerow(row)
+                print(f"저장: {stamp}.jpg  ({r.label}, yaw {r.yaw:+.1f}°)")
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
