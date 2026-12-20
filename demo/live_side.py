@@ -118,13 +118,16 @@ def open_camera(index: int, width: int):
                 cap.release()
                 continue
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            for _ in range(30):  # 최대 약 3초 대기
+            bright = 0.0
+            for _ in range(40):  # 최대 약 4초 대기 (카메라 켜지는 시간)
                 ok, frame = cap.read()
-                if ok and frame is not None and frame.size and frame.max() > 0:
-                    print(f"[camera] {idx}번 카메라 사용 ({frame.shape[1]}x{frame.shape[0]})")
-                    return cap
+                if ok and frame is not None and frame.size:
+                    bright = float(frame[::8, ::8].mean())
+                    if bright > 8:  # 거의 검은 화면이면 실패로 봄
+                        print(f"[camera] {idx}번 카메라 사용 ({frame.shape[1]}x{frame.shape[0]}, 밝기 {bright:.0f})")
+                        return cap
                 time.sleep(0.1)
-            print(f"[camera] {idx}번은 열렸지만 화면이 안 나옴 → 다음 시도")
+            print(f"[camera] {idx}번: 화면이 검음(밝기 {bright:.1f}) → 다음 카메라 시도")
             cap.release()
     return None
 
