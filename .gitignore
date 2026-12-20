@@ -1,0 +1,9 @@
+# 데이터셋 원본은 라이선스(재배포 금지) 때문에 올리지 않음 → scripts/download_datasets.py로 각자 받기
+datasets/**
+!datasets/README.md
+
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+.ipynb_checkpoints/
