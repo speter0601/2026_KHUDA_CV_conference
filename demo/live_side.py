@@ -103,6 +103,32 @@ def draw_gauge(img, p_left, x, y, w, h):
     cv2.circle(img, (pos, y + h // 2), h // 2 + 3, (255, 255, 255), -1)
 
 
+def open_camera(index: int, width: int):
+    """지정 번호 → 0~3번 순서로, macOS 백엔드 → 기본 백엔드로 시도. 실제 프레임이 나와야 성공.
+
+    macOS는 첫 실행 때 권한 팝업이 뜨는 동안 프레임이 비어 있을 수 있어서 몇 번 기다렸다 읽는다.
+    아이폰 연속성 카메라가 0번을 차지하는 경우도 있어서 여러 번호를 시도한다.
+    """
+    backends = [cv2.CAP_AVFOUNDATION, cv2.CAP_ANY] if sys.platform == "darwin" else [cv2.CAP_ANY]
+    indices = [index] + [i for i in range(4) if i != index]
+    for idx in indices:
+        for be in backends:
+            cap = cv2.VideoCapture(idx, be)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            for _ in range(30):  # 최대 약 3초 대기
+                ok, frame = cap.read()
+                if ok and frame is not None and frame.size and frame.max() > 0:
+                    print(f"[camera] {idx}번 카메라 사용 ({frame.shape[1]}x{frame.shape[0]})")
+                    return cap
+                time.sleep(0.1)
+            print(f"[camera] {idx}번은 열렸지만 화면이 안 나옴 → 다음 시도")
+            cap.release()
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--camera", type=int, default=0)
@@ -111,15 +137,13 @@ def main():
     ap.add_argument("--no-mesh", action="store_true", help="랜드마크 점 숨기기")
     args = ap.parse_args()
 
-    if args.video:
-        cap = cv2.VideoCapture(args.video)
-    else:
-        backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
-        cap = cv2.VideoCapture(args.camera, backend)
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-    if not cap.isOpened():
-        sys.exit("카메라를 열 수 없음. macOS: 시스템 설정 > 개인정보 보호 및 보안 > 카메라 에서 "
-                 "VS Code(또는 터미널) 허용 후 VS Code 재시작.")
+    cap = cv2.VideoCapture(args.video) if args.video else open_camera(args.camera, args.width)
+    if cap is None or not cap.isOpened():
+        sys.exit("카메라를 열 수 없음.\n"
+                 " 1) macOS: 시스템 설정 > 개인정보 보호 및 보안 > 카메라 에서 VS Code(또는 터미널) 켜기\n"
+                 "    → VS Code를 완전히 종료(⌘Q) 후 다시 실행\n"
+                 " 2) 다른 앱(Zoom, FaceTime, 브라우저)이 카메라를 쓰고 있으면 끄기\n"
+                 " 3) 그래도 안 되면 macOS 기본 '터미널' 앱에서 같은 명령으로 실행")
 
     cap_dir = ROOT / "outputs" / "captures"
     td = TextDrawer()
