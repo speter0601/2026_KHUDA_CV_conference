@@ -4,12 +4,10 @@
     pip install gdown huggingface_hub
     python scripts/download_datasets.py scut          # SCUT-FBP5500
     python scripts/download_datasets.py mebeauty      # MEBeauty (HF 약관 동의 + huggingface-cli login 필요)
-    python scripts/download_datasets.py biwi          # BIWI Kinect Head Pose (약 5GB)
+    python scripts/download_datasets.py biwi          # BIWI Kinect Head Pose (약 6GB)
     python scripts/download_datasets.py all
 """
 import argparse
-import tarfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -45,16 +43,15 @@ def mebeauty():
 
 
 def biwi():
+    from huggingface_hub import snapshot_download
+
+    # 공식 ETH 서버(data.vision.ee.ethz.ch)가 다운로드를 막아 HF 사본 사용 (원본 라이선스: 비상업 연구용)
     out = ROOT / "pose" / "BIWI"
-    out.mkdir(parents=True, exist_ok=True)
-    tgz = out / "kinect_head_pose_db.tgz"
-    if not tgz.exists():
-        url = "https://data.vision.ee.ethz.ch/cvl/gfanelli/kinect_head_pose_db.tgz"
-        print("downloading", url)
-        urllib.request.urlretrieve(url, tgz)
-    with tarfile.open(tgz) as t:
-        t.extractall(out, filter="data")
-    print("BIWI ->", out)
+    snapshot_download("ZihanWang1029/BIWI", repo_type="dataset", local_dir=out / "_hf")
+    for z in sorted((out / "_hf" / "BIWI").glob("BK-*.zip")):
+        with zipfile.ZipFile(z) as f:
+            f.extractall(out / "data")
+    print("BIWI ->", out / "data", "(24명, 15,678 프레임, *_rgb.png + *_pose.txt)")
 
 
 JOBS = {"scut": scut, "mebeauty": mebeauty, "biwi": biwi}
