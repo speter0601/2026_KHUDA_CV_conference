@@ -159,6 +159,7 @@ def main():
     ap.add_argument("--no-mesh", action="store_true", help="랜드마크 점 숨기기")
     ap.add_argument("--no-score", action="store_true", help="점수 모델 끄기 (각도만)")
     ap.add_argument("--score-every", type=int, default=2, help="N프레임마다 점수 계산")
+    ap.add_argument("--head", type=str, default=None, help="점수 헤드 파일 (기본 models/scorer.npz)")
     args = ap.parse_args()
 
     scorer = None
@@ -166,8 +167,8 @@ def main():
         try:
             from khuda_cv.scorer import BeautyScorer
             print("[score] 점수 모델 로딩 (첫 실행은 CLIP 다운로드로 1~2분)")
-            scorer = BeautyScorer()
-            print(f"[score] 준비됨 ({scorer.device})")
+            scorer = BeautyScorer(args.head) if args.head else BeautyScorer()
+            print(f"[score] 준비됨 ({scorer.name}, {scorer.device})")
         except Exception as e:  # noqa: BLE001
             print(f"[score] 점수 모델 없이 실행: {e}")
 

@@ -32,7 +32,7 @@ BIWI 2명 24장 사전 확인 (2026-12-20): 검출 22/24, yaw MAE 2.5°, pitch 4
 |---|---|---|---|---|
 | ① 수집 | 공개 데이터 + 팀원 셀카(같은 사람, 여러 yaw) | 이미지 | `scripts/download_datasets.py`, 데모 `space` 캡처 | 공개 3종 받음 |
 | ② 특징 | yaw/pitch/roll, 얼굴 위치·크기, 비대칭 지수, 눈 크기 L/R, 입꼬리 L−R | 이미지 → CSV | `khuda_cv/face.py`, `scripts/extract_features.py` | ✅ |
-| ③ 정답 | **1차: SCUT 평점으로 학습한 점수 모델** (CLIP ViT-B/32 임베딩 + Ridge, 미사용 인물 2,200명 Pearson 0.909). 이후 MEBeauty 추가, 팀 설문(왼얼 vs 오얼 쌍대 비교)으로 검증 | 이미지 → 점수 | `khuda_cv/scorer.py`, `scripts/train_scorer.py` | ✅ 1차 |
+| ③ 정답 | **2차 점수 모델: SCUT+MEBeauty** (CLIP ViT-B/16 임베딩 + Ridge). 시험 Pearson SCUT 0.902 · MEBeauty 0.790 · 돌린 얼굴 0.774. 팀 설문(V3(c))으로 추가 검증 예정 | 이미지 → 점수 | `khuda_cv/scorer.py`, `scripts/train_scorer.py` | ✅ 1차 |
 | ④ 채점 함수 | `score ~ yaw + yaw² + pitch + asym + asym×yaw + … + (1 + yaw ∣ person)` | 특징+점수 → 계수 | 예정 `scripts/fit_scorer.py` | ⬜ |
 | ⑤ 검증 | 미사용 인물로 순위상관(Spearman), 사람별 "좋은 쪽" 맞힘률, 최소 n 실험(1,3,5,10,20장) | 계수 → 지표 | 예정 `scripts/validate.py` | ⬜ |
 | ⑥ 데모 | 실시간: 랜드마크 → 각도 → 프레임 점수 → 같은 각도끼리 왼얼 vs 오얼 평균 비교 → **왼얼사/오얼사 판정** | 웹캠 → 화면 | `demo/live_side.py`, `khuda_cv/judge.py` | ✅ 1차(판정) |

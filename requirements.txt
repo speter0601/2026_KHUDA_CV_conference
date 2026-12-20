@@ -10,3 +10,4 @@ scipy>=1.11
 transformers>=4.40   # exp_backbones.py (DINOv2)
 statsmodels>=0.14
 pandas>=2.0
+pyarrow>=15   # MEBeauty parquet

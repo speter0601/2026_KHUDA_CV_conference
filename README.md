@@ -30,6 +30,6 @@ python demo/live_side.py            # 첫 실행 때 모델(3.7MB)을 models/에
 ```
 VS Code: 실행 및 디버그(⇧⌘D) → "실시간 왼얼/오얼 데모" → ▶.
 카메라가 안 열리면 시스템 설정 > 개인정보 보호 및 보안 > 카메라에서 VS Code 허용 후 재시작.
-점수 모델 헤드(`models/scorer_scut_clip_b32.npz`)는 SCUT 데이터에서 나온 값이라 git에 없음 → `python scripts/train_scorer.py`로 생성(5~10분) 또는 팀원에게 받기. 없으면 각도 측정만 동작.
+점수 모델 헤드(`models/scorer.npz`, CLIP B/16 + SCUT·MEBeauty)는 데이터셋에서 나온 값이라 git에 없음 → `python scripts/train_scorer.py`로 생성(CPU 30분 이상) 또는 팀원에게 받기. 없으면 각도 측정만 동작. 1차 모델과 비교: `python demo/live_side.py --head models/scorer_scut_clip_b32.npz`.
 사용법: 화면을 보며 고개를 좌우로 천천히(7~35°) 돌리면 양쪽 15프레임 이상 모인 뒤 "판정: 왼얼사/오얼사"가 뜸.
 키: `q` 종료, `r` 판정 초기화, `m` 거울 보기, `space` 현재 프레임·특징·점수를 `outputs/captures/`에 저장.
