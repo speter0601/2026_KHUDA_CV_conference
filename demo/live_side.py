@@ -1,10 +1,15 @@
-"""실시간 왼얼/오얼 판별 데모 (웹캠).
+"""실시간 왼얼사/오얼사 판정 데모 (웹캠).
+
+1) 각도 측정: MediaPipe로 yaw/pitch/roll → 지금 왼얼/오얼 중 어느 쪽을 보이는지
+2) 점수: 정렬 크롭 → 매력도 점수 모델(SCUT 평점 학습, 좌우 반전 평균) → 프레임 점수
+3) 판정: 고개를 좌우로 천천히 돌리면, 같은 각도끼리 왼얼 평균 vs 오얼 평균 비교 → 왼얼사/오얼사
 
     python demo/live_side.py              # 기본 카메라
     python demo/live_side.py --camera 1   # 다른 카메라
     python demo/live_side.py --video clip.mp4
 
-키: q/ESC 종료 · m 거울 보기 켜기/끄기 · 스페이스 현재 프레임+특징 저장(outputs/captures)
+키: q/ESC 종료 · r 판정 초기화 · m 거울 보기 · 스페이스 현재 프레임+특징+점수 저장(outputs/captures)
+점수 모델 파일이 없으면 각도 측정만 한다 (python scripts/train_scorer.py 로 생성).
 
 화면은 셀카처럼 거울 반전해서 보여주지만, 판별은 반전 전 원본 프레임으로 한다.
 (왼얼 = 본인 왼쪽 뺨이 카메라에 더 보이는 상태)
@@ -23,7 +28,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from khuda_cv.crop import align_crop  # noqa: E402
 from khuda_cv.face import FaceAnalyzer, left_probability, side_label  # noqa: E402
+from khuda_cv.judge import SideJudge  # noqa: E402
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/AppleSDGothicNeo.ttc",          # macOS
@@ -103,6 +110,18 @@ def draw_gauge(img, p_left, x, y, w, h):
     cv2.circle(img, (pos, y + h // 2), h // 2 + 3, (255, 255, 255), -1)
 
 
+def draw_curve(img, curve, x, y, w, h, lo=1.5, hi=4.5):
+    """yaw 구간별 평균 점수 막대 (왼쪽=오얼, 오른쪽=왼얼, 거울 화면 기준과 같은 방향)."""
+    cv2.rectangle(img, (x, y), (x + w, y + h), (30, 30, 30), -1)
+    cv2.line(img, (x + w // 2, y), (x + w // 2, y + h), (120, 120, 120), 1)
+    bw = max(w // 16, 4)
+    for yaw, sc in curve.items():
+        cx = int(x + w / 2 + yaw / 40.0 * (w / 2))
+        bh = int(np.clip((sc - lo) / (hi - lo), 0, 1) * (h - 4))
+        col = COL_LEFT if yaw > 0 else COL_RIGHT
+        cv2.rectangle(img, (cx - bw // 2 + 1, y + h - bh), (cx + bw // 2 - 1, y + h), col, -1)
+
+
 def open_camera(index: int, width: int):
     """지정 번호 → 0~3번 순서로, macOS 백엔드 → 기본 백엔드로 시도. 실제 프레임이 나와야 성공.
 
@@ -138,7 +157,19 @@ def main():
     ap.add_argument("--video", type=str, help="웹캠 대신 영상 파일")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--no-mesh", action="store_true", help="랜드마크 점 숨기기")
+    ap.add_argument("--no-score", action="store_true", help="점수 모델 끄기 (각도만)")
+    ap.add_argument("--score-every", type=int, default=2, help="N프레임마다 점수 계산")
     args = ap.parse_args()
+
+    scorer = None
+    if not args.no_score:
+        try:
+            from khuda_cv.scorer import BeautyScorer
+            print("[score] 점수 모델 로딩 (첫 실행은 CLIP 다운로드로 1~2분)")
+            scorer = BeautyScorer()
+            print(f"[score] 준비됨 ({scorer.device})")
+        except Exception as e:  # noqa: BLE001
+            print(f"[score] 점수 모델 없이 실행: {e}")
 
     cap = cv2.VideoCapture(args.video) if args.video else open_camera(args.camera, args.width)
     if cap is None or not cap.isOpened():
@@ -151,6 +182,10 @@ def main():
     cap_dir = ROOT / "outputs" / "captures"
     td = TextDrawer()
     smooth = EMA()
+    score_ema = EMA(0.3)
+    judge = SideJudge()
+    cur_score = None
+    n_frame = 0
     mirror_view = True
     t0 = time.monotonic()
     last_ts = -1
@@ -171,8 +206,11 @@ def main():
             view = cv2.flip(frame, 1) if mirror_view else frame.copy()
 
             texts = []
+            n_frame += 1
             if r is None:
                 smooth.reset()
+                score_ema.reset()
+                cur_score = None
                 texts.append(("얼굴을 찾는 중…", (20, 20), 34, (255, 255, 255)))
             else:
                 yaw, pitch, roll = smooth([r.yaw, r.pitch, r.roll])
@@ -187,37 +225,63 @@ def main():
                     for px, py in pts.astype(int):
                         cv2.circle(view, (px, py), 1, col, -1, cv2.LINE_AA)
 
-                panel_h = 190
+                if scorer is not None and n_frame % args.score_every == 0:
+                    crop = align_crop(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), r.landmarks_px)
+                    raw = float(scorer.score(crop)[0])
+                    cur_score = float(score_ema(raw))
+                    judge.add(r.yaw, r.pitch, raw)
+
+                panel_h = 200
                 overlay = view.copy()
                 cv2.rectangle(overlay, (0, 0), (w, panel_h), (20, 20, 20), -1)
                 view = cv2.addWeighted(overlay, 0.6, view, 0.4, 0)
 
+                sc_txt = f"   현재 점수 {cur_score:.2f}" if cur_score is not None else ""
                 texts += [
                     (label, (20, 14), 56, col),
-                    (f"yaw {yaw:+5.1f}°   pitch {pitch:+5.1f}°   roll {roll:+5.1f}°", (20, 84), 24, (235, 235, 235)),
-                    (f"왼얼 점수 {p_left * 100:3.0f}   |   오얼 점수 {(1 - p_left) * 100:3.0f}", (20, 116), 24, (235, 235, 235)),
+                    (f"yaw {yaw:+5.1f}°  pitch {pitch:+5.1f}°  roll {roll:+5.1f}°{sc_txt}", (20, 84), 24, (235, 235, 235)),
                 ]
+                if scorer is not None:
+                    res = judge.result()
+                    if res["ready"]:
+                        vcol = {"왼얼사": COL_LEFT, "오얼사": COL_RIGHT}.get(res["verdict"], (255, 255, 255))
+                        verdict = (f"판정: {res['verdict']}  ({res['diff']:+.2f}점, 신뢰도 {res['confidence']})   "
+                                   f"왼얼 {res['mean_left']:.2f} · 오얼 {res['mean_right']:.2f}")
+                    else:
+                        vcol = (255, 255, 255)
+                        verdict = res.get("hint") or (
+                            f"고개를 좌우로 천천히 돌려 주세요 (7~35°)   왼얼 {res['n_left']}/{judge.min_frames} · "
+                            f"오얼 {res['n_right']}/{judge.min_frames}")
+                    texts.append((verdict, (20, 116), 26, vcol))
                 f = r.features
                 if abs(yaw) < 20:
                     asym = (f"비대칭 지수 {f['asym_index']:.3f}   눈 크기 L/R {f['eye_open_ratio_LR']:.2f}   "
                             f"입꼬리 L-R {f['mouth_tilt_LR']:+.3f}")
                 else:
                     asym = "비대칭 지수: 정면(|yaw|<20°)에서만 계산"
-                texts.append((asym, (20, 146), 20, (180, 180, 180)))
+                texts.append((asym, (20, 156), 20, (180, 180, 180)))
                 gx = max(w - 360, 300)
                 draw_gauge(view, p_left, gx, 40, 320, 18)
-                texts += [("오얼", (gx - 4, 66), 20, COL_RIGHT), ("왼얼", (gx + 292, 66), 20, COL_LEFT)]
+                texts += [("오얼", (gx - 4, 66), 20, COL_RIGHT), ("각도", (gx + 144, 66), 20, (200, 200, 200)),
+                          ("왼얼", (gx + 292, 66), 20, COL_LEFT)]
+            if scorer is not None and judge.curve():
+                cw, ch = 300, 110
+                draw_curve(view, judge.curve(), w - cw - 20, h - ch - 50, cw, ch)
+                texts.append(("각도별 평균 점수 (왼쪽 오얼 | 오른쪽 왼얼)", (w - cw - 20, h - ch - 78), 18, (220, 220, 220)))
 
             now = time.monotonic()
             fps = 0.9 * fps + 0.1 * (1.0 / max(now - t_prev, 1e-6))
             t_prev = now
-            texts.append((f"{fps:4.1f} fps  ·  m 거울  ·  space 저장  ·  q 종료", (20, h - 34), 18, (200, 200, 200)))
+            texts.append((f"{fps:4.1f} fps  ·  r 초기화  ·  m 거울  ·  space 저장  ·  q 종료", (20, h - 34), 18, (200, 200, 200)))
             view = td.put(view, texts)
             cv2.imshow(win, view)
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
+            if key == ord("r"):
+                judge.reset()
+                print("판정 초기화")
             if key == ord("m"):
                 mirror_view = not mirror_view
             if key == ord(" ") and r is not None:
@@ -225,7 +289,7 @@ def main():
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 cv2.imwrite(str(cap_dir / f"{stamp}.jpg"), frame)  # 원본(반전 안 함)
                 csv_path = cap_dir / "captures.csv"
-                row = {"file": f"{stamp}.jpg", **r.features, "side": r.side}
+                row = {"file": f"{stamp}.jpg", **r.features, "side": r.side, "score": cur_score}
                 new = not csv_path.exists()
                 with open(csv_path, "a", newline="") as fp:
                     wr = csv.DictWriter(fp, fieldnames=list(row))
