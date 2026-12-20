@@ -47,8 +47,8 @@ def main():
     rows = []
     with FaceAnalyzer() as fa:
         for sd in subs:
-            for f in sorted(sd.glob("*_rgb.png"))[:: args.step]:
-                gt = biwi_euler(np.loadtxt(str(f).replace("_rgb.png", "_pose.txt"))[:3])
+            for f in sorted(list(sd.glob("*_rgb.png")) + list(sd.glob("*_rgb.jpg")))[:: args.step]:
+                gt = biwi_euler(np.loadtxt(str(f).replace("_rgb.png", "_pose.txt").replace("_rgb.jpg", "_pose.txt"))[:3])
                 r = fa.analyze(cv2.cvtColor(cv2.imread(str(f)), cv2.COLOR_BGR2RGB))
                 row = {"subject": sd.name, "frame": f.name,
                        "gt_yaw": gt[0], "gt_pitch": gt[1], "gt_roll": gt[2]}

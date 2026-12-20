@@ -7,3 +7,6 @@ torch>=2.2
 open_clip_torch>=2.24
 scikit-learn>=1.4
 scipy>=1.11
+transformers>=4.40   # exp_backbones.py (DINOv2)
+statsmodels>=0.14
+pandas>=2.0

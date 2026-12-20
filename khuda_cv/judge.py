@@ -15,9 +15,10 @@ AUTOCORR = 5.0
 
 class SideJudge:
     def __init__(self, min_yaw=7.0, max_yaw=35.0, max_pitch=20.0, bin_w=5.0, min_frames=15,
-                 min_diff=0.05):
+                 min_diff=0.05, autocorr=AUTOCORR):
         self.min_yaw, self.max_yaw, self.max_pitch = min_yaw, max_yaw, max_pitch
         self.bin_w, self.min_frames, self.min_diff = bin_w, min_frames, min_diff
+        self.autocorr = autocorr  # 실시간 30fps는 5, 띄엄띄엄 뽑은 프레임은 더 작게
         self.reset()
 
     def reset(self):
@@ -56,7 +57,7 @@ class SideJudge:
             vR = sum((x - mR) ** 2 for x in R) / max(len(R) - 1, 1)
             num += w * (mL - mR)
             den += w
-            var += w * w * (vL / max(len(L) / AUTOCORR, 1) + vR / max(len(R) / AUTOCORR, 1))
+            var += w * w * (vL / max(len(L) / self.autocorr, 1) + vR / max(len(R) / self.autocorr, 1))
         if den == 0:  # 겹치는 각도 구간이 없음
             res["hint"] = "양쪽을 비슷한 각도로 돌려 주세요"
             return res

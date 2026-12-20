@@ -93,6 +93,14 @@ def _procrustes(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     return s * S @ R + mu_d
 
 
+def frontalize(pts: np.ndarray) -> np.ndarray:
+    """픽셀 좌표 랜드마크(>=468,3) → 캐노니컬 얼굴 좌표계로 정렬한 (468,3). 자세·크기·위치 제거."""
+    P = pts[:468].astype(np.float64).copy()
+    P[:, 1] *= -1  # 캐노니컬 좌표계(y 위, z 앞)로
+    P[:, 2] *= -1
+    return _procrustes(P, CANONICAL)
+
+
 def asymmetry_features(pts: np.ndarray) -> dict[str, float]:
     """정면화한 3D 랜드마크로 좌우 비대칭 특징 계산.
 
@@ -101,10 +109,7 @@ def asymmetry_features(pts: np.ndarray) -> dict[str, float]:
     |yaw| < 20° 정도에서만 믿을 만하다. 또 Face Mesh는 대칭 쪽으로 규제돼 있어
     실제 비대칭보다 작게 나온다 (나중에 2D 랜드마크/다른 모델과 비교 필요).
     """
-    P = pts[:468].astype(np.float64).copy()
-    P[:, 1] *= -1  # 캐노니컬 좌표계(y 위, z 앞)로
-    P[:, 2] *= -1
-    A = _procrustes(P, CANONICAL)
+    A = frontalize(pts)
     iod = np.linalg.norm(A[R_EYE_OUT] - A[L_EYE_OUT])
     refl = A[MIRROR] * np.array([-1.0, 1.0, 1.0])
     asym = float(np.linalg.norm(A - refl, axis=1).mean() / iod)

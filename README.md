@@ -15,6 +15,11 @@ for khuda_cv conference datasets, and for developers
 | `demo/live_side.py` | 실시간 웹캠 왼얼사/오얼사 판정 데모 |
 | `scripts/eval_pose_biwi.py` | BIWI 정답으로 yaw/pitch/roll·좌우 판별 검증 |
 | `scripts/extract_features.py` | 이미지 폴더 → 얼굴 특징 CSV |
+| `scripts/analyze_sides.py` | 다각도 데이터로 사람별 왼얼/오얼 판정, RQ1·RQ2 예비, 재판정 안정성 |
+| `scripts/exp_backbones.py` | 점수 백본 비교 (CLIP vs DINOv2) |
+| `scripts/exp_pointnet.py` | 랜드마크 점구름(PointNet) vs 좌표 Ridge vs 기하 특징 |
+| `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |
+| `docs/capture_protocol.md` | 팀 캡처·설문 절차 (V2, V3(c), V5, RQ4) |
 
 ## 실시간 데모 실행 (macOS)
 ```bash
