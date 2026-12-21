@@ -63,7 +63,7 @@ class SideCoach:
         self.fn = json.load(open(fn_path))
         tok = open_clip.get_tokenizer(scorer.name.split("/")[0])
         with torch.no_grad():
-            T = scorer.model.encode_text(tok([c["prompt"] for c in self.fn["concepts"]])).float().cpu().numpy()
+            T = scorer.model.encode_text(tok([c["prompt"] for c in self.fn["concepts"]]).to(scorer.device)).float().cpu().numpy()
         self.T = T / np.linalg.norm(T, axis=1, keepdims=True)
         self.crop_fa = FaceAnalyzer()  # 크롭 위 랜드마크 (이미지 모드)
         self.n_front, self.n_side, self.front_interval = n_front, n_side, front_interval

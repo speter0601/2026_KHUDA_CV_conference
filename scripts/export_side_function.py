@@ -39,7 +39,7 @@ def main():
     sc = BeautyScorer()
     tok = open_clip.get_tokenizer(sc.name.split("/")[0])
     with torch.no_grad():
-        T = sc.model.encode_text(tok([p for p, _ in CONCEPTS])).float().numpy()
+        T = sc.model.encode_text(tok([p for p, _ in CONCEPTS]).to(sc.device)).float().cpu().numpy()
     T /= np.linalg.norm(T, axis=1, keepdims=True)
     dE = np.load(args.emb)["dE"]
     C = dE @ T.T
