@@ -13,6 +13,7 @@ for khuda_cv conference datasets, and for developers
 | `khuda_cv/judge.py` | 같은 각도끼리 왼얼 vs 오얼 점수 비교 → 왼얼사/오얼사 판정 |
 | `scripts/train_scorer.py` | SCUT-FBP5500 평점으로 점수 헤드 학습 |
 | `demo/live_side.py` | 실시간 웹캠 왼얼사/오얼사 판정 데모 |
+| `demo/side_coach.py` | **판정 프로그램**: 정면 스캔 → 양쪽 돌리기 (+ 고른 셀카) → "당신은 왼얼사입니다" (`docs/side_coach.md`) |
 | `scripts/eval_pose_biwi.py` | BIWI 정답으로 yaw/pitch/roll·좌우 판별 검증 |
 | `scripts/extract_features.py` | 이미지 폴더 → 얼굴 특징 CSV |
 | `scripts/analyze_sides.py` | 다각도 데이터로 사람별 왼얼/오얼 판정, RQ1·RQ2 예비, 재판정 안정성 |
@@ -20,6 +21,15 @@ for khuda_cv conference datasets, and for developers
 | `scripts/exp_pointnet.py` | 랜드마크 점구름(PointNet) vs 좌표 Ridge vs 기하 특징 |
 | `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |
 | `docs/capture_protocol.md` | 팀 캡처·설문 절차 (V2, V3(c), V5, RQ4) |
+
+## 판정 프로그램 실행
+
+```bash
+python demo/side_coach.py                                # 웹캠
+python demo/side_coach.py --selfies ~/Pictures/잘나온셀카  # 고른 셀카도 근거로
+```
+화면 지시(정면 → 왼뺨 → 오른뺨)를 따르면 결과가 나옴. `a` 키로 조명을 바꿔 한 번 더 측정하면 합산. 설명: `docs/side_coach.md`.
+필요: `models/scorer.npz`, `models/side_function.json` (둘 다 git 제외, 팀 공유 폴더).
 
 ## 실시간 데모 실행 (macOS)
 ```bash
