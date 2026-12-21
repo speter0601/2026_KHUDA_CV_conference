@@ -114,3 +114,101 @@ def side_features(landmarks_px: np.ndarray, rgb: np.ndarray | None = None) -> di
     f["half_width"] = float((X[left_idx] - X[MIRROR[left_idx]]).mean() / iod)
     f["brightness"] = _half_brightness(rgb, landmarks_px) if rgb is not None else np.nan
     return {k: float(v) for k, v in f.items()}
+
+
+# MediaPipe 부위 윤곽 (한쪽 기준, 거울상은 합성에서 자동 대칭)
+EYES = [[70, 63, 105, 66, 107, 55, 193, 245, 128, 121, 120, 119, 118, 117, 111, 35, 124, 46, 53, 52, 65],
+        [300, 293, 334, 296, 336, 285, 417, 465, 357, 350, 349, 348, 347, 346, 340, 265, 353, 276, 283, 282, 295]]
+NOSE = [[168, 193, 245, 188, 174, 236, 198, 209, 49, 48, 64, 98, 97, 2, 326, 327, 294, 278, 279, 429, 420, 456, 399, 412, 465, 417]]
+MOUTH = [[0, 37, 39, 40, 185, 61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267]]
+FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+             148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
+REGIONS = ["eyes_brows", "nose", "mouth", "skin_contour", "hair_background"]
+
+
+def poly_mask(shape, lm, polys, dilate=3):
+    m = np.zeros(shape[:2], np.uint8)
+    for p in polys:
+        cv2.fillPoly(m, [cv2.convexHull(lm[p, :2].astype(np.int32))], 1)
+    if dilate:
+        m = cv2.dilate(m, np.ones((dilate, dilate), np.uint8))
+    return m.astype(bool)
+
+
+def sym(mask, lm):
+    """중심선 기준 거울상과 합집합 → 좌우 대칭 마스크."""
+    h, w = mask.shape
+    mid = midline_x(lm, h)[:, None].astype(np.float32)
+    xs = np.arange(w, dtype=np.float32)[None, :].repeat(h, 0)
+    ys = np.arange(h, dtype=np.float32)[:, None].repeat(w, 1)
+    mir = cv2.remap(mask.astype(np.uint8), (2 * mid - xs).astype(np.float32), ys, cv2.INTER_NEAREST)
+    return mask | mir.astype(bool)
+
+
+def region_masks(shape, lm):
+    oval = sym(poly_mask(shape, lm, [FACE_OVAL], 0), lm)
+    eyes = sym(poly_mask(shape, lm, EYES), lm) & oval
+    nose = sym(poly_mask(shape, lm, NOSE), lm) & oval & ~eyes
+    mouth = sym(poly_mask(shape, lm, MOUTH), lm) & oval & ~eyes & ~nose
+    skin = oval & ~eyes & ~nose & ~mouth
+    return {"eyes_brows": eyes, "nose": nose, "mouth": mouth, "skin_contour": skin, "hair_background": ~oval}
+
+
+
+APPEARANCE = ["L_mean", "L_std", "shade_slope", "redness", "yellowness", "skin_texture",
+              "shadow_frac", "highlight_frac", "contour_edge", "eye_contrast"]
+FEATURE_KO.update({
+    "L_mean": "피부 밝기(Lab)", "L_std": "명암 대비", "shade_slope": "바깥쪽으로 어두워지는 정도",
+    "redness": "붉은기", "yellowness": "노란기", "skin_texture": "피부 질감(거칠기)",
+    "shadow_frac": "그림자 비율", "highlight_frac": "하이라이트 비율", "contour_edge": "윤곽선 선명도",
+    "eye_contrast": "눈 주변 대비",
+})
+
+
+def appearance_features(rgb: np.ndarray, landmarks_px: np.ndarray) -> dict[str, float]:
+    """반쪽별 외형(밝기·음영·색·질감·윤곽) 특징의 본인 왼쪽 − 오른쪽 차이.
+
+    피부 = 얼굴 윤곽 안에서 눈·코·입을 뺀 영역. 밝기는 Lab L(0~100), 색은 a*(붉은기), b*(노란기).
+    """
+    h, w = rgb.shape[:2]
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    L, A, B = lab[..., 0] * 100 / 255, lab[..., 1] - 128, lab[..., 2] - 128
+    M = region_masks(rgb.shape, landmarks_px)
+    skin, eyes, face = M["skin_contour"], M["eyes_brows"], ~M["hair_background"]
+    mid = midline_x(landmarks_px, h)[:, None]
+    xs = np.arange(w)[None, :].repeat(h, 0).astype(np.float32)
+    dist = np.abs(xs - mid)
+    left_side, right_side = xs > mid, xs < mid
+    lap = np.abs(cv2.Laplacian(cv2.GaussianBlur(L, (3, 3), 0), cv2.CV_32F))
+    gx, gy = cv2.Sobel(L, cv2.CV_32F, 1, 0), cv2.Sobel(L, cv2.CV_32F, 0, 1)
+    edge = np.hypot(gx, gy)
+    band = cv2.dilate(face.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool) & \
+        ~cv2.erode(face.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+    Lm = L[skin].mean() if skin.any() else L.mean()
+
+    def side(sm):
+        s = skin & sm
+        if s.sum() < 30:
+            return None
+        Ls = L[s]
+        slope = np.polyfit(dist[s], Ls, 1)[0] if np.ptp(dist[s]) > 0 else 0.0
+        e = eyes & sm
+        return {
+            "L_mean": Ls.mean(), "L_std": Ls.std(), "shade_slope": -slope,
+            "redness": A[s].mean(), "yellowness": B[s].mean(), "skin_texture": lap[s].mean(),
+            "shadow_frac": (Ls < Lm - 15).mean(), "highlight_frac": (Ls > Lm + 15).mean(),
+            "contour_edge": edge[band & sm].mean() if (band & sm).any() else np.nan,
+            "eye_contrast": L[e].std() if e.sum() > 10 else np.nan,
+        }
+
+    l, r = side(left_side), side(right_side)
+    if l is None or r is None:
+        return {k: float("nan") for k in APPEARANCE}
+    return {k: float(l[k] - r[k]) for k in APPEARANCE}
+
+
+def mask_outside_face(img: np.ndarray, landmarks_px: np.ndarray, gray: int = 128) -> np.ndarray:
+    """얼굴 윤곽(좌우 대칭) 밖을 회색으로 → 머리카락·배경 효과 제거."""
+    out = img.copy()
+    out[region_masks(img.shape, landmarks_px)["hair_background"]] = gray
+    return out

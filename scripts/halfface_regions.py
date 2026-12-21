@@ -22,46 +22,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from khuda_cv.face import FaceAnalyzer  # noqa: E402
-from khuda_cv.halfface import composites, midline_x  # noqa: E402
+from khuda_cv.halfface import REGIONS, composites, region_masks  # noqa: E402
 from khuda_cv.scorer import BeautyScorer  # noqa: E402
-
-# MediaPipe 부위 윤곽 (한쪽 기준, 거울상은 합성에서 자동 대칭)
-EYES = [[70, 63, 105, 66, 107, 55, 193, 245, 128, 121, 120, 119, 118, 117, 111, 35, 124, 46, 53, 52, 65],
-        [300, 293, 334, 296, 336, 285, 417, 465, 357, 350, 349, 348, 347, 346, 340, 265, 353, 276, 283, 282, 295]]
-NOSE = [[168, 193, 245, 188, 174, 236, 198, 209, 49, 48, 64, 98, 97, 2, 326, 327, 294, 278, 279, 429, 420, 456, 399, 412, 465, 417]]
-MOUTH = [[0, 37, 39, 40, 185, 61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267]]
-FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
-             148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
-REGIONS = ["eyes_brows", "nose", "mouth", "skin_contour", "hair_background"]
-
-
-def poly_mask(shape, lm, polys, dilate=3):
-    m = np.zeros(shape[:2], np.uint8)
-    for p in polys:
-        cv2.fillPoly(m, [cv2.convexHull(lm[p, :2].astype(np.int32))], 1)
-    if dilate:
-        m = cv2.dilate(m, np.ones((dilate, dilate), np.uint8))
-    return m.astype(bool)
-
-
-def sym(mask, lm):
-    """중심선 기준 거울상과 합집합 → 좌우 대칭 마스크."""
-    h, w = mask.shape
-    mid = midline_x(lm, h)[:, None].astype(np.float32)
-    xs = np.arange(w, dtype=np.float32)[None, :].repeat(h, 0)
-    ys = np.arange(h, dtype=np.float32)[:, None].repeat(w, 1)
-    mir = cv2.remap(mask.astype(np.uint8), (2 * mid - xs).astype(np.float32), ys, cv2.INTER_NEAREST)
-    return mask | mir.astype(bool)
-
-
-def region_masks(shape, lm):
-    oval = sym(poly_mask(shape, lm, [FACE_OVAL], 0), lm)
-    eyes = sym(poly_mask(shape, lm, EYES), lm) & oval
-    nose = sym(poly_mask(shape, lm, NOSE), lm) & oval & ~eyes
-    mouth = sym(poly_mask(shape, lm, MOUTH), lm) & oval & ~eyes & ~nose
-    skin = oval & ~eyes & ~nose & ~mouth
-    return {"eyes_brows": eyes, "nose": nose, "mouth": mouth, "skin_contour": skin, "hair_background": ~oval}
-
 
 def shifted(rgb, lm, dx):
     lm2 = lm.copy()
