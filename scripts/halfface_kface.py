@@ -4,7 +4,7 @@
         --sides outputs/kface_sides.csv --out outputs/halfface_kface.csv
 
 --sides 는 scripts/analyze_kface.py 가 만든 표 (사람·조명·표정별 C5/C6/C8/C9 점수, 조명 지수).
-출력: 사람·조명·표정별 D_half(정면 합성 차) + 좌우 차이 특징 + D_turn(실제 돌린 사진 차).
+출력: 사람·조명·표정별 D_half(정면 합성 차), D_face(얼굴 윤곽 밖 가림) + 모양·외형 좌우 차이 특징 + D_turn(실제 돌린 사진 차).
 검증 질문: 정면 한 장의 반쪽 합성으로 "돌렸을 때 어느 쪽이 나은지"를 예측할 수 있나?
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ def main():
 
     from khuda_cv.crop import align_crop
     from khuda_cv.face import FaceAnalyzer
-    from khuda_cv.halfface import composites, side_features
+    from khuda_cv.halfface import appearance_features, composites, mask_outside_face, side_features
     from khuda_cv.scorer import BeautyScorer
 
     ap = argparse.ArgumentParser()
@@ -48,10 +48,13 @@ def main():
             if rc is None:
                 continue
             ll, rr = composites(crop, rc.landmarks_px)
-            s = scorer.score(np.stack([ll, rr]), flip_avg=False)
-            row = {"person": person, "light": light, "expr": expr, "yaw_C7": rc.yaw,
-                   "score_LL": float(s[0]), "score_RR": float(s[1]), "D_half": float(s[0] - s[1])}
-            row.update(side_features(rc.landmarks_px, crop))
+            lm = rc.landmarks_px
+            s = scorer.score(np.stack([ll, rr, mask_outside_face(ll, lm), mask_outside_face(rr, lm)]), flip_avg=False)
+            row = {"person": person, "light": light, "expr": expr, "yaw_C7": rc.yaw, "pitch_C7": rc.pitch, "roll_C7": rc.roll,
+                   "score_LL": float(s[0]), "score_RR": float(s[1]), "D_half": float(s[0] - s[1]),
+                   "D_face": float(s[2] - s[3])}
+            row.update(side_features(lm, crop))
+            row.update(appearance_features(crop, lm))
             rows.append(row)
         print(f"정면 합성 {len(rows)}건")
     hf = pd.DataFrame(rows)
