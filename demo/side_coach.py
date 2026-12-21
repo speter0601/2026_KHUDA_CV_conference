@@ -1,6 +1,8 @@
 """왼얼사/오얼사 판정 프로그램 (웹캠). VS Code 에서 실행:
 
-    python demo/side_coach.py                       # 웹캠
+    python demo/side_coach.py                       # 웹캠 (노트북 내장 카메라 자동, 모르면 화면에서 고르기)
+    python demo/side_coach.py --pick-camera         # 카메라 다시 고르기
+    python demo/side_coach.py --camera 1            # 번호 직접 지정
     python demo/side_coach.py --selfies ~/Pictures/잘나온셀카   # 본인이 고른 셀카도 함께 분석
     python demo/side_coach.py --video test.mp4 --headless       # 영상으로 시험
 
@@ -28,7 +30,7 @@ sys.path.insert(0, str(ROOT / "demo"))
 from khuda_cv.coach import SideCoach  # noqa: E402
 from khuda_cv.face import FaceAnalyzer  # noqa: E402
 from khuda_cv.scorer import BeautyScorer  # noqa: E402
-from live_side import COL_LEFT, COL_RIGHT, TextDrawer, draw_curve, open_camera  # noqa: E402
+from live_side import COL_LEFT, COL_RIGHT, TextDrawer, choose_camera, draw_curve, open_camera  # noqa: E402
 
 PANEL_W = 460
 WHITE, GRAY, DARK = (255, 255, 255), (170, 170, 170), (25, 25, 25)
@@ -117,7 +119,8 @@ def save_report(coach: SideCoach, canvas, out_dir: Path) -> Path:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--camera", type=int, default=None, help="카메라 번호 (생략하면 노트북 내장 카메라 자동/선택)")
+    ap.add_argument("--pick-camera", action="store_true", help="카메라 다시 고르기 (화면에서 숫자 키)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--video", default=None, help="웹캠 대신 영상 파일 (쉼표로 여러 개 = 여러 번 측정 합산)")
     ap.add_argument("--selfies", default=None, help="본인이 잘 나왔다고 고른 셀카 폴더")
@@ -136,7 +139,7 @@ def main():
         print(f"셀카 {s['n']}장 분석: 왼얼 {s['n_left']}, 오얼 {s['n_right']}, 정면 {s['n_front']}"
               + (f", 점수 차 {s['diff']:+.3f}" if "diff" in s else ""))
     videos = args.video.split(",") if args.video else []
-    cap = cv2.VideoCapture(videos.pop(0)) if args.video else open_camera(args.camera, args.width)
+    cap = cv2.VideoCapture(videos.pop(0)) if args.video else open_camera(args.camera if args.camera is not None else choose_camera(args.width, args.pick_camera), args.width, strict=True)
     if cap is None or not cap.isOpened():
         print("카메라/영상을 열 수 없음")
         return

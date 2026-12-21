@@ -122,14 +122,14 @@ def draw_curve(img, curve, x, y, w, h, lo=1.5, hi=4.5):
         cv2.rectangle(img, (cx - bw // 2 + 1, y + h - bh), (cx + bw // 2 - 1, y + h), col, -1)
 
 
-def open_camera(index: int, width: int):
+def open_camera(index: int, width: int, strict: bool = False):
     """지정 번호 → 0~3번 순서로, macOS 백엔드 → 기본 백엔드로 시도. 실제 프레임이 나와야 성공.
 
     macOS는 첫 실행 때 권한 팝업이 뜨는 동안 프레임이 비어 있을 수 있어서 몇 번 기다렸다 읽는다.
     아이폰 연속성 카메라가 0번을 차지하는 경우도 있어서 여러 번호를 시도한다.
     """
     backends = [cv2.CAP_AVFOUNDATION, cv2.CAP_ANY] if sys.platform == "darwin" else [cv2.CAP_ANY]
-    indices = [index] + [i for i in range(4) if i != index]
+    indices = [index] if strict else [index] + [i for i in range(4) if i != index]
     for idx in indices:
         for be in backends:
             cap = cv2.VideoCapture(idx, be)
@@ -151,9 +151,104 @@ def open_camera(index: int, width: int):
     return None
 
 
+CAMERA_CHOICE = Path(__file__).resolve().parent.parent / "outputs" / "camera_choice.txt"
+
+
+def _camera_names() -> list[str]:
+    """macOS 카메라 이름 (AVFoundation 순서). ffmpeg 가 있으면 그 목록, 없으면 빈 목록."""
+    import shutil
+    import subprocess
+    if sys.platform != "darwin" or not shutil.which("ffmpeg"):
+        return []
+    try:
+        out = subprocess.run(["ffmpeg", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+                             capture_output=True, text=True, timeout=5).stderr
+    except Exception:
+        return []
+    names, video = [], False
+    for line in out.splitlines():
+        if "video devices" in line:
+            video = True
+        elif "audio devices" in line:
+            break
+        elif video and "] [" in line:
+            names.append(line.split("] ", 2)[-1].strip())
+    return names
+
+
+def choose_camera(width: int, pick: bool = False):
+    """노트북 내장 카메라를 기본으로. 아이폰(연속성 카메라)이 0번을 차지해도 내장 카메라를 고름.
+
+    1) --camera 로 번호를 주면 그 번호  2) 전에 고른 번호(outputs/camera_choice.txt)
+    3) 이름으로 판단 (ffmpeg 있을 때: 'FaceTime'·'Built-in'·'MacBook' = 내장, 'iPhone' 제외)
+    4) 그래도 모르면 켜지는 카메라들을 한 화면에 보여 주고 숫자 키로 고르게 함 → 저장
+    """
+    names = _camera_names()
+    if names:
+        print("[camera] 목록:", ", ".join(f"{i}: {n}" for i, n in enumerate(names)))
+    if not pick and CAMERA_CHOICE.exists():
+        idx = int(CAMERA_CHOICE.read_text().strip())
+        print(f"[camera] 저장된 선택 {idx}번 사용 (바꾸려면 --pick-camera)")
+        return idx
+    if not pick and names:
+        builtin = [i for i, n in enumerate(names) if any(k in n.lower() for k in ("facetime", "built-in", "macbook"))
+                   and "iphone" not in n.lower()]
+        if builtin:
+            print(f"[camera] 내장 카메라 자동 선택: {builtin[0]}번 ({names[builtin[0]]})")
+            return builtin[0]
+    # 화면으로 고르기
+    be = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
+    found = []
+    for idx in range(5):
+        cap = cv2.VideoCapture(idx, be)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        frame = None
+        for _ in range(30):
+            ok, f = cap.read()
+            if ok and f is not None and f[::8, ::8].mean() > 8:
+                frame = f
+                break
+            time.sleep(0.1)
+        cap.release()
+        if frame is not None:
+            found.append((idx, frame))
+    if not found:
+        return 0
+    if len(found) == 1:
+        return found[0][0]
+    tiles = []
+    for k, (idx, f) in enumerate(found):
+        t = cv2.resize(f, (480, int(480 * f.shape[0] / f.shape[1])))
+        t = cv2.resize(t, (480, 360))
+        label = f"{k + 1}: camera {idx}" + (f" {names[idx]}" if idx < len(names) else "")
+        cv2.putText(t, label, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 255), 2, cv2.LINE_AA)
+        tiles.append(t)
+    grid = np.hstack(tiles)
+    win = "Choose camera: press 1-%d" % len(found)
+    cv2.imshow(win, grid)
+    print(f"[camera] 창에서 노트북 카메라 화면의 숫자 키(1~{len(found)})를 누르세요")
+    choice = found[0][0]
+    while True:
+        key = cv2.waitKey(0) & 0xFF
+        if ord("1") <= key < ord("1") + len(found):
+            choice = found[key - ord("1")][0]
+            break
+        if key in (27, ord("q")):
+            break
+    cv2.destroyWindow(win)
+    CAMERA_CHOICE.parent.mkdir(parents=True, exist_ok=True)
+    CAMERA_CHOICE.write_text(str(choice))
+    print(f"[camera] {choice}번 저장 (다음부터 자동 사용)")
+    return choice
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--camera", type=int, default=None, help="카메라 번호 (생략하면 노트북 내장 카메라 자동/선택)")
+    ap.add_argument("--pick-camera", action="store_true", help="카메라 다시 고르기")
     ap.add_argument("--video", type=str, help="웹캠 대신 영상 파일")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--no-mesh", action="store_true", help="랜드마크 점 숨기기")
@@ -172,7 +267,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             print(f"[score] 점수 모델 없이 실행: {e}")
 
-    cap = cv2.VideoCapture(args.video) if args.video else open_camera(args.camera, args.width)
+    cap = cv2.VideoCapture(args.video) if args.video else open_camera(args.camera if args.camera is not None else choose_camera(args.width, args.pick_camera), args.width, strict=True)
     if cap is None or not cap.isOpened():
         sys.exit("카메라를 열 수 없음.\n"
                  " 1) macOS: 시스템 설정 > 개인정보 보호 및 보안 > 카메라 에서 VS Code(또는 터미널) 켜기\n"
