@@ -47,8 +47,10 @@ public struct RGBImage: Sendable, Equatable {
 
     /// 0~255 밝기 (OpenCV RGB2GRAY 와 같은 가중치)
     var gray: [Float] {
-        (0..<(width * height)).map { i in
-            (0.299 * Float(pixels[i * 3]) + 0.587 * Float(pixels[i * 3 + 1]) + 0.114 * Float(pixels[i * 3 + 2])).rounded()
+        (0..<(width * height)).map { (i: Int) -> Float in
+            let r = Float(pixels[i * 3]), g = Float(pixels[i * 3 + 1]), b = Float(pixels[i * 3 + 2])
+            let v: Float = 0.299 * r + 0.587 * g + 0.114 * b
+            return v.rounded()
         }
     }
 
