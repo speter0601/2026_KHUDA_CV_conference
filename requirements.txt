@@ -1,0 +1,13 @@
+mediapipe>=0.10.20
+opencv-python>=4.9
+numpy>=1.26
+pillow>=10.0
+# 점수 모델 (CLIP 임베딩 + 회귀)
+torch>=2.2
+open_clip_torch>=2.24
+scikit-learn>=1.4
+scipy>=1.11
+transformers>=4.40   # exp_backbones.py (DINOv2)
+statsmodels>=0.14
+pandas>=2.0
+pyarrow>=15   # MEBeauty parquet

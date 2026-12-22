@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "실시간 왼얼/오얼 데모",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo/live_side.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "BIWI 자세 검증",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/eval_pose_biwi.py",
+      "args": ["--step", "10"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}
