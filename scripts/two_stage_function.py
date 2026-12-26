@@ -38,6 +38,7 @@ warnings.filterwarnings("ignore")
 
 
 def main():
+    from khuda_cv.kface import add_unit
     import pandas as pd
     import statsmodels.api as sm
     import statsmodels.formula.api as smf
@@ -100,14 +101,14 @@ def main():
         return ((d[FACE] - mu) / sd).clip(-4, 4) @ full.params[FACE]
 
     # ---------------- 2단계: K-Face
-    k = pd.read_csv(args.kface)
+    k = add_unit(pd.read_csv(args.kface, dtype={"person": str}))
     k = k[k.face_brightness >= args.min_brightness].dropna(subset=FACE + ["light_LR"]).copy()
     k["f"] = f_of(k).values
     k["g_front"] = full.params["const"] + k[["yaw_C7", "pitch_C7", "roll_C7"]].values @ full.params[POSE].values
     kv = {"n_conditions": int(len(k)),
           "frontal_check": {  # 1단계 f 가 K-Face 정면 얼굴만 합성 차를 예측하나 (데이터셋 바뀜)
               "spearman_f_D_face": float(spearmanr(k.f, k.D_face - k.g_front)[0]),
-              "spearman_f_D_face_within_person": {p: float(spearmanr(g.f, g.D_face - g.g_front)[0]) for p, g in k.groupby("person")}}}
+              "spearman_f_D_face_within_person": {p: float(spearmanr(g.f, g.D_face - g.g_front)[0]) for p, g in k.groupby("unit")}}}
     L = pd.concat([k.assign(absyaw=12, D=k.D_12), k.assign(absyaw=26, D=k.D_26)]).dropna(subset=["D"]).reset_index(drop=True)
     L["theta"] = L.absyaw / 26
     # f 를 표준화해 계수 비교 쉽게
@@ -122,7 +123,7 @@ def main():
     }
 
     def mixed(form, data):
-        return smf.mixedlm(form, data, groups=data.person, re_formula="~theta").fit(reml=False)
+        return smf.mixedlm(form, data, groups=data.unit, re_formula="~theta").fit(reml=False)
 
     fits = {}
     for nm, fm in forms.items():
@@ -133,7 +134,7 @@ def main():
     kv["mixed"] = fits
     # 사람별 기울기 항이 필요한가 (LRT: 무선 기울기 있음 vs 없음)
     m1 = mixed(forms["f×각도 + 조명 (전체)"], L)
-    m0 = smf.mixedlm(forms["f×각도 + 조명 (전체)"], L, groups=L.person).fit(reml=False)
+    m0 = smf.mixedlm(forms["f×각도 + 조명 (전체)"], L, groups=L.unit).fit(reml=False)
     from scipy.stats import chi2
     lr = 2 * (m1.llf - m0.llf)
     kv["lrt_random_slope"] = {"stat": float(lr), "p": float(chi2.sf(lr, 2))}
@@ -142,15 +143,15 @@ def main():
     loo = {}
     for nm, fm in forms.items():
         preds = np.zeros(len(L))
-        for p in L.person.unique():
-            tr, te = L[L.person != p], L[L.person == p]
+        for p in L.unit.unique():
+            tr, te = L[L.unit != p], L[L.unit == p]
             m = mixed(fm, tr)
             X = te.assign(**{"Intercept": 1.0})
             # 고정효과만으로 예측 (새 사람은 무선효과 모름)
             preds[te.index] = m.predict(te)
         L[f"pred_{nm}"] = preds
-        within = {p: float(spearmanr(g[f"pred_{nm}"], g.D)[0]) for p, g in L.groupby("person")}
-        pm = L.groupby("person")[[f"pred_{nm}", "D"]].mean()
+        within = {p: float(spearmanr(g[f"pred_{nm}"], g.D)[0]) for p, g in L.groupby("unit")}
+        pm = L.groupby("unit")[[f"pred_{nm}", "D"]].mean()
         loo[nm] = {"spearman_pooled": float(spearmanr(preds, L.D)[0]),
                    "spearman_within_mean": float(np.mean(list(within.values()))),
                    "spearman_within": within,
