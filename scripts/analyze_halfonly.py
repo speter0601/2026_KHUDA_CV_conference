@@ -7,15 +7,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 
 warnings.filterwarnings("ignore")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 METHODS = {"chimera": "반쪽 합성 (지금)", "raw": "반쪽만 (그대로)", "aligned": "반쪽만 (같은 방향 정렬)"}
 
 
 def main():
+    from khuda_cv.kface import add_unit
     import pandas as pd
     import statsmodels.formula.api as smf
     from scipy.stats import pearsonr
@@ -52,7 +56,7 @@ def main():
         "chimera": {"mean": float(s.chimera_score.mean()), "sd": float(s.chimera_score.std()), "r_human": float(pearsonr(s.chimera_score, s.human)[0])},
     }
 
-    k = pd.read_csv(args.kface)
+    k = add_unit(pd.read_csv(args.kface, dtype={"person": str}))
     k = k[k.brightness >= args.min_brightness].dropna(subset=["D_turn", "light_LR"]).copy()
     k = k.rename(columns={"D_chimera_0": "D_chimera", "D_raw_0": "D_raw", "D_aligned_0": "D_aligned"})
     R["kface"]["n"] = len(k)
@@ -60,9 +64,9 @@ def main():
         v = f"D_{m}"
         z = (k[v] - k[v].mean()) / k[v].std()
         kk = k.assign(z=z)
-        fit = smf.ols("D_turn ~ z + light_LR + C(person)", kk).fit()
-        base = smf.ols("D_turn ~ light_LR + C(person)", kk).fit()
-        within = [np.corrcoef(g[v], g.D_turn)[0, 1] for _, g in k.groupby("person")]
+        fit = smf.ols("D_turn ~ z + light_LR + C(unit)", kk).fit()
+        base = smf.ols("D_turn ~ light_LR + C(unit)", kk).fit()
+        within = [np.corrcoef(g[v], g.D_turn)[0, 1] for _, g in k.groupby("unit")]
         R["kface"][m] = {
             "r_D_turn": float(pearsonr(k[v], k.D_turn)[0]),
             "within_person_r_mean": float(np.mean(within)),
@@ -95,10 +99,10 @@ def main():
         T["reliability_raw_minus_chimera"] = boot(lambda d: rel(d, "raw") - relc(d), s, 1000)
     # (4) K-Face 타당도 차이: 사람 안 상관 평균의 차 (사람 안에서 조건을 다시 뽑는 부트스트랩)
     def within_r(d, v):
-        return np.mean([np.corrcoef(g[v], g.D_turn)[0, 1] for _, g in d.groupby("person")])
+        return np.mean([np.corrcoef(g[v], g.D_turn)[0, 1] for _, g in d.groupby("unit")])
     def boot_k(v1, v2, n=2000):
         vals = []
-        groups = [g for _, g in k.groupby("person")]
+        groups = [g for _, g in k.groupby("unit")]
         for _ in range(n):
             d = pd.concat([g.iloc[rng.integers(0, len(g), len(g))] for g in groups])
             vals.append(within_r(d, v1) - within_r(d, v2))
@@ -107,10 +111,10 @@ def main():
                 "p_two_sided": float(2 * min(np.mean(np.array(vals) <= 0), np.mean(np.array(vals) >= 0)))}
     # 조명·사람 통제 후 (잔차끼리) 상관: 조명이 양쪽 모두를 움직이므로 이게 본 비교
     def partial_r(d, v):
-        res = lambda y: smf.ols(f"{y} ~ light_LR + C(person)", d).fit().resid
+        res = lambda y: smf.ols(f"{y} ~ light_LR + C(unit)", d).fit().resid
         return np.corrcoef(res(v), res("D_turn"))[0, 1]
     def boot_p(v1, v2, n=1000):
-        groups = [g for _, g in k.groupby("person")]
+        groups = [g for _, g in k.groupby("unit")]
         vals = []
         for _ in range(n):
             d = pd.concat([g.iloc[rng.integers(0, len(g), len(g))] for g in groups])

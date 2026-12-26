@@ -109,11 +109,13 @@ def run_kface(args):
     from khuda_cv.crop import align_crop
     from khuda_cv.face import FaceAnalyzer
     from khuda_cv.halfface import _half_brightness
+    from khuda_cv.kface import KEYS, iter_conditions, parse_filters
     from khuda_cv.scorer import BeautyScorer
     sc = BeautyScorer()
     rows = []
     with FaceAnalyzer() as fa:
-        for f in sorted(Path(args.data).glob("S*/L*/E*/*_C7.jpg")):
+        for cond, files in iter_conditions(args.data, *parse_filters(args), cams=("C7",)):
+            f = files["C7"]
             img = cv2.cvtColor(cv2.imread(str(f)), cv2.COLOR_BGR2RGB)
             r = fa.analyze(img)
             if r is None:
@@ -122,13 +124,13 @@ def run_kface(args):
             rc = fa.analyze(crop)
             if rc is None:
                 continue
-            row = {"person": f.parts[-4], "light": f.parts[-3], "expr": f.parts[-2]}
+            row = dict(cond)
             row.update(score_set(sc, crop, rc.landmarks_px, shifts=(0,)))
             rows.append(row)
-    k = pd.DataFrame(rows)
-    sd = pd.read_csv(args.sides)
+    k = pd.DataFrame(rows).astype({"person": str})
+    sd = pd.read_csv(args.sides, dtype={"person": str})
     sd["D_turn"] = ((sd.score_C6 - sd.score_C8) + (sd.score_C5 - sd.score_C9)) / 2
-    k = k.merge(sd[["person", "light", "expr", "brightness", "light_LR", "D_turn"]], on=["person", "light", "expr"])
+    k = k.merge(sd[KEYS + ["brightness", "light_LR", "D_turn"]], on=KEYS)
     k.to_csv(args.out or ROOT / "outputs" / "halfonly_kface.csv", index=False)
 
 
@@ -141,6 +143,8 @@ def main():
     ap.add_argument("--data")
     ap.add_argument("--sides")
     ap.add_argument("--out", default=None)
+    from khuda_cv.kface import cli_filters
+    cli_filters(ap)
     args = ap.parse_args()
     run_scut(args) if args.mode == "scut" else run_kface(args)
 

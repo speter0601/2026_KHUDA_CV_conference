@@ -19,6 +19,9 @@ for khuda_cv conference datasets, and for developers
 | `scripts/analyze_sides.py` | 다각도 데이터로 사람별 왼얼/오얼 판정, RQ1·RQ2 예비, 재판정 안정성 |
 | `scripts/exp_backbones.py` | 점수 백본 비교 (CLIP vs DINOv2) |
 | `scripts/exp_pointnet.py` | 랜드마크 점구름(PointNet) vs 좌표 Ridge vs 기하 특징 |
+| `khuda_cv/kface.py` | K-Face 파일 이름 읽기 (사람·착용·조명·표정·카메라). 샘플은 1명 × 착용 6조건 |
+| `scripts/run_kface_full.py` | **K-Face 전체 데이터 한 줄 분석** (RQ1·V5·RQ2, 함수 검증, 반쪽 비교) |
+| `scripts/halfonly_compare.py`, `retrain_half_heads.py` | 데이터 증강 비교: 반쪽만 vs 반쪽 합성 (재학습 포함) |
 | `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |
 | `docs/capture_protocol.md` | 팀 캡처·설문 절차 (V2, V3(c), V5, RQ4) |
 
@@ -30,6 +33,14 @@ python demo/side_coach.py --selfies ~/Pictures/잘나온셀카  # 고른 셀카�
 ```
 화면 지시(정면 → 왼뺨 → 오른뺨)를 따르면 결과가 나옴. `a` 키로 조명을 바꿔 한 번 더 측정하면 합산. 설명: `docs/side_coach.md`.
 필요: `models/scorer.npz`, `models/side_function.json` (둘 다 git 제외, 팀 공유 폴더).
+
+## K-Face 전체 데이터 분석
+
+```bash
+python scripts/run_kface_full.py --data datasets/pose/K-Face/full --lights 1,8,15,22,29 --dry-run  # 할 일·예상 시간 확인
+python scripts/run_kface_full.py --data datasets/pose/K-Face/full                                  # 전체 (맨얼굴 S001 기본)
+```
+결과는 `outputs/kface_full/` (`kface_summary.json`: 사람별 왼얼/오얼 판정, 조명 효과, 공통 방향 vs 개인차).
 
 ## 실시간 데모 실행 (macOS)
 ```bash
