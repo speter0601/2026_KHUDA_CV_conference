@@ -10,4 +10,8 @@ __pycache__/
 
 # 자동 다운로드 모델, 실행 결과(캡처 사진 포함)
 models/
+ios/SelfieSide/Resources/
+xcuserdata/
+.build/
+DerivedData/
 outputs/
