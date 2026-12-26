@@ -262,7 +262,7 @@ public struct SideCoach: Sendable {
             v.habitAgrees = (v.habit == "왼얼" && index > 50) || (v.habit == "오얼" && index < 50)
         }
         if abs(light) > 0.05 {
-            v.warning = "조명이 \(light > 0 ? "왼쪽" : "오른쪽")에서 더 밝음. 보정했지만, 정면에서 빛을 받으면 더 정확"
+            v.warning = "빛이 본인 \(light > 0 ? "왼쪽" : "오른쪽")에서 더 들어와서 결과가 달라질 수 있어요. 빛을 정면에서 받고 한 번 더 재 보세요."
         }
         return v
     }

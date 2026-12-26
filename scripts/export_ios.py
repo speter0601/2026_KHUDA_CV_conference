@@ -116,6 +116,28 @@ def image_fixture(sc: BeautyScorer):
     print("사진 정답: yaw", round(r.yaw, 1), "특징", len(feats))
 
 
+def light_fixture():
+    """옆빛을 준 크롭의 조명 진단·보정·라이트룸 프리셋 (khuda_cv/lighting.py)."""
+    from khuda_cv.lighting import apply_correction, diagnose, make_preset, to_linear, to_srgb
+
+    f = json.load(open(FIX / "image.json"))
+    crop = np.frombuffer(base64.b64decode(f["crop"]), np.uint8).reshape(224, 224, 3)
+    lm = np.array(f["cropLandmarks"])
+    cases = []
+    # (화면 왼쪽 끝 EV, 오른쪽 끝 EV, yaw, 강도)
+    for left, right, yaw, strength in [(-1.5, 0.5, 0, 1), (0.3, -2.2, 0, 0.5), (-0.6, 0.6, 20, 1), (-1.2, -1.2, 0, 1), (3, -3, 0, 1)]:
+        lit = to_srgb(to_linear(crop) * 2.0 ** np.linspace(left, right, 224)[None, :, None])
+        r = diagnose(lit, lm, yaw=yaw, strength=strength)
+        cases.append({
+            "rgb": b64(lit), "yaw": yaw, "strength": strength, "corrected": b64(apply_correction(lit, r)),
+            "sideEV": r.side_ev, "excessEV": r.excess_ev, "zero": list(map(float, r.zero_xy)),
+            "full": list(map(float, r.full_xy)), "backlightEV": r.backlight_ev, "clipped": r.clipped,
+            "exposure": r.exposure, "localExposure": r.local_exposure, "reshoot": bool(r.reshoot),
+            "preset": make_preset(r, name="시험 & 프리셋")})
+    json.dump({"landmarks": f["cropLandmarks"], "cases": cases}, open(FIX / "light.json", "w"), ensure_ascii=False)
+    print("조명 정답:", [(round(c["excessEV"], 2), round(c["localExposure"], 2), c["reshoot"]) for c in cases])
+
+
 def coach_fixture():
     """가짜 계수와 가짜 측정값으로 파이썬 SideCoach 결론을 계산해 저장."""
     from khuda_cv.coach import SideCoach
@@ -174,6 +196,7 @@ def main():
         FIX.mkdir(parents=True, exist_ok=True)
         coach_fixture()
         image_fixture(sc)
+        light_fixture()
     if not args.skip_model:
         export_encoder(sc)
 

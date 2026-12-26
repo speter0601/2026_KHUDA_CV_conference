@@ -123,14 +123,15 @@ struct MeasureView: View {
     }
 }
 
-/// 조명 좌우 균형. 연구에서 판정에 가장 크게 영향을 준 조건
+/// 빛 방향 안내. 밝은 쪽으로 몸을 돌리면 빛이 정면에서 온다.
+/// 어느 쪽이 밝아야 유리한지는 빛의 세기에 따라 달라서(docs/lighting.md) 늘 고른 빛을 권한다.
 struct LightRow: View {
     let light: Double?
 
     var body: some View {
         if let l = light {
-            let even = abs(l) <= 0.05
-            Label(even ? "빛이 양쪽에 고르게 들어와요" : "\(l > 0 ? "왼뺨" : "오른뺨")이 더 밝아요. 빛을 정면으로 받아 보세요.",
+            let even = abs(l) <= LightReport.sideOK
+            Label(even ? "빛이 양쪽에 고르게 들어와요" : "빛이 옆에서 와요. 몸을 본인 \(l > 0 ? "왼쪽" : "오른쪽")으로 조금 돌려 정면에서 받으세요.",
                   systemImage: even ? "sun.max.fill" : "sun.min")
                 .font(.footnote).foregroundStyle(even ? .green : .yellow)
         }
@@ -314,20 +315,71 @@ struct AngleGauge: View {
 
 struct PhotoView: View {
     @Environment(AppModel.self) private var app
+    @State private var showsOriginal = false
+
+    /// 문제가 있으면 무엇이 문제인지, 다시 찍는 게 나으면 어떻게 찍을지
+    private func note(_ r: LightReport) -> String {
+        let side = r.excessEV > 0 ? "왼쪽" : "오른쪽"
+        if r.shouldReshoot {
+            return r.isUneven
+                ? "옆빛이 너무 세서 보정으로 되살리기 어려워요. 몸을 본인 \(side)으로 돌려 빛을 정면에서 받고 다시 찍어 보세요."
+                : "얼굴에 하얗게 날아간 부분이 많아요. 빛이 약한 곳에서 다시 찍어 보세요."
+        }
+        if r.isUneven { return "본인 \(side)에서 온 빛 때문에 생긴 반대쪽 그늘을 밝혔어요." }
+        if r.isBacklit { return "뒤쪽이 얼굴보다 많이 밝아요. 빛을 마주 보고 찍으면 더 좋아요." }
+        if r.exposure > 0 { return "어두운 얼굴을 밝혔어요." }
+        if r.exposure < 0 { return "너무 밝은 얼굴을 조금 어둡게 했어요." }
+        return "빛이 고르게 들어와서 보정하지 않아도 돼요."
+    }
 
     var body: some View {
-        VStack(spacing: 16) {
-            if let d = app.photo, let img = UIImage(data: d) {
-                Image(uiImage: img).resizable().scaledToFit().clipShape(.rect(cornerRadius: 16))
+        @Bindable var app = app
+        VStack(spacing: 14) {
+            if let shown = showsOriginal ? app.photo?.previewImage(strength: 0) : app.photoPreview {
+                Image(uiImage: shown).resizable().scaledToFit().clipShape(.rect(cornerRadius: 16))
+                    .onLongPressGesture(minimumDuration: 60, perform: {}, onPressingChanged: { showsOriginal = $0 })
             }
-            Button { Task { await app.savePhoto() } } label: { Text(app.saved ? "저장했어요" : "사진에 저장").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).disabled(app.saved)
+            if let r = app.photo?.report {
+                Text(note(r)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                if r.needsCorrection {
+                    HStack {
+                        Text("조명 보정")
+                        Slider(value: $app.strength, in: 0...1, step: 0.1)
+                        Text("\(Int((app.strength * 100).rounded()))%").monospacedDigit().frame(width: 52, alignment: .trailing)
+                    }
+                    Text("사진을 누르고 있으면 원본이 보여요.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Button { Task { await app.savePhoto() } } label: {
+                Text(app.saved ? "저장했어요" : app.isSaving ? "저장하는 중" : "사진에 저장").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).disabled(app.saved || app.isSaving)
             HStack {
                 Button("다시 찍기") { app.startShooting() }
                 Spacer()
+                if app.photo?.report?.needsCorrection == true { lightroom; Spacer() }
                 Button("결과로") { app.screen = .result }
             }
         }
         .controlSize(.large).padding(24)
+        .onChange(of: app.strength) {
+            app.saved = false
+            app.lightroomFiles = nil
+            Task { await app.renderPhoto() }
+        }
+        .onAppear { app.lightroomFiles = nil }
+    }
+
+    /// 앱 안의 보정으로 충분하면 쓰지 않아도 되는 선택 기능
+    @ViewBuilder private var lightroom: some View {
+        if let files = app.lightroomFiles {
+            ShareLink("파일 보내기", items: files)
+        } else {
+            Menu("라이트룸") {
+                Section("사진과 프리셋 파일을 만들어요. 한쪽만 밝히는 마스크는 모바일 라이트룸에서 유료예요.") {
+                    Button("파일 만들기", systemImage: "square.and.arrow.up") { Task { await app.prepareLightroom() } }
+                }
+            }
+        }
     }
 }

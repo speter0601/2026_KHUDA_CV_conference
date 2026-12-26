@@ -6,11 +6,12 @@ import UIKit
 struct LiveReading: Sendable {
     var pose: HeadPose?
     var used = false
-    var light: Double?  // + 본인 왼쪽이 더 밝음
+    /// 고개 각도의 음영을 뺀 좌우 밝기 차 (EV, + 면 본인 왼쪽이 밝음)
+    var light: Double?
     var ar: ARReading?
 }
 
-/// 프레임 → 각도·점수 → 판정. 모든 호출은 한 큐에서 차례로 온다.
+/// 프레임 → 각도·점수 → 판정. process 는 한 큐에서 차례로 불린다.
 final class Analyzer: @unchecked Sendable {
     private let lock = NSLock()
     private var _coach: SideCoach
@@ -52,7 +53,8 @@ final class Analyzer: @unchecked Sendable {
     func process(_ frame: FrameData, measuring: Bool) throws -> LiveReading {
         guard let face = try faces.detect(frame: frame.image, milliseconds: frame.milliseconds) else { return LiveReading() }
         var out = LiveReading(pose: face.pose, ar: frame.ar)
-        out.light = HalfFace.lightIndex(frame.image, landmarks: face.landmarks)
+        out.light = LightReport.sideExcess(HalfFace.alignCrop(frame.image, landmarks: face.landmarks),
+                                           landmarks: HalfFace.alignLandmarks(face.landmarks), yaw: face.pose.yaw)
         try checkSide(face.pose.yaw, frame.ar?.yaw)
         let (now, gen) = lock.withLock { (_coach, generation) }
         guard measuring, now.wants(face.pose) else { return out }
@@ -100,6 +102,12 @@ final class Analyzer: @unchecked Sendable {
             .merging(HalfFace.appearanceFeatures(crop, landmarks: c.landmarks)) { a, _ in a }
         return FrontSample(embeddings: e, params: params, pose: c.pose,
                            light: HalfFace.lightIndex(crop, landmarks: c.landmarks), features: f)
+    }
+
+    /// 찍은 사진의 조명 진단. 얼굴을 못 찾으면 nil
+    func light(photo: RGBImage) throws -> LightReport? {
+        guard let f = try faces.detect(photo: photo) else { return nil }
+        return LightReport(photo, landmarks: f.landmarks, yaw: f.pose.yaw)
     }
 
     /// 고른 셀카들. mirrored: 거울 모드로 저장된 사진이면 되돌려서 분석

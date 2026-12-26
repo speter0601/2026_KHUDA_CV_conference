@@ -11,6 +11,8 @@ struct DetectedFace {
 final class FaceDetector {
     private let video: FaceLandmarker
     private let still: FaceLandmarker
+    /// 사진용은 카메라 큐와 사진 보정에서 함께 쓴다
+    private let stillLock = NSLock()
 
     init(modelPath: String) throws {
         func make(_ mode: VisionRunningMode) throws -> FaceLandmarker {
@@ -27,7 +29,7 @@ final class FaceDetector {
     }
 
     func detect(photo: RGBImage) throws -> DetectedFace? {
-        convert(try still.detect(image: Self.image(photo)), photo)
+        convert(try stillLock.withLock { try still.detect(image: Self.image(photo)) }, photo)
     }
 
     private static func image(_ img: RGBImage) throws -> MPImage {

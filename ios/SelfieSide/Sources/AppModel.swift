@@ -13,8 +13,12 @@ final class AppModel {
     var error: String?
     var selfieNote: String?
     var mirroredSelfies = false
-    var photo: Data?
+    var photo: PhotoLight?
+    var photoPreview: UIImage?
+    var strength = 1.0  // 조명 보정 세기 0~1
     var saved = false
+    var isSaving = false
+    var lightroomFiles: [URL]?
     var hold = 0.0  // 자동 촬영까지 0~1
     var isLoading = true
 
@@ -112,28 +116,57 @@ final class AppModel {
         capturing = true
         Task {
             let d = await camera.capture()
+            var shot: PhotoLight?
+            if let d, let analyzer {
+                let conv = camera.converter
+                shot = try? await Task.detached { try PhotoLight.load(d, analyzer: analyzer, converter: conv) }.value
+            }
             capturing = false
             resetHold()
             guard screen == .shoot else { return }
-            guard let d else { error = "사진을 찍지 못했어요. 다시 시도해 주세요."; return }
+            guard let shot else { error = "사진을 찍지 못했어요. 다시 시도해 주세요."; return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            photo = d
+            photo = shot
+            strength = shot.report?.needsCorrection == true ? 1 : 0
             saved = false
+            await renderPhoto()
             go(.photo)
         }
     }
 
-    func savePhoto() async {
+    /// 지금 세기로 미리보기를 다시 그림
+    func renderPhoto() async {
         guard let photo else { return }
+        let s = strength
+        let img = await Task.detached { photo.previewImage(strength: s) }.value
+        if s == strength { photoPreview = img }
+    }
+
+    func prepareLightroom() async {
+        guard let photo else { return }
+        let s = strength, conv = camera.converter
+        do { lightroomFiles = try await Task.detached { try photo.lightroomFiles(strength: s, converter: conv) }.value }
+        catch { self.error = "라이트룸 파일을 만들지 못했어요. (\(error.localizedDescription))" }
+    }
+
+    func savePhoto() async {
+        guard let photo, !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        let s = strength, conv = camera.converter
+        guard let data = await Task.detached(operation: { photo.jpeg(strength: s, converter: conv) }).value else {
+            error = "사진을 만들지 못했어요."
+            return
+        }
         guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
             error = "설정에서 사진 추가를 허용해 주세요."
             return
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: photo, options: nil)
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
             }
-            saved = true
+            saved = s == strength
         } catch { self.error = "사진을 저장하지 못했어요. (\(error.localizedDescription))" }
     }
 

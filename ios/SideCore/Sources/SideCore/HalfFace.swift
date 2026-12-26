@@ -5,8 +5,24 @@ public enum HalfFace {
     public static let cropSize = 224
     static let margin = 1.6
 
-    /// 두 눈을 수평으로, 얼굴 높이의 1.6배 정사각형으로 자르기.
-    public static func alignCrop(_ img: RGBImage, landmarks: [Vec3]) -> RGBImage {
+    /// 크롭 (x, y) → 원본 위치: 원본 = 중심 + 회전·확대(크롭 − 크롭 중심)
+    private struct CropFrame {
+        let center: Vec3, ca: Double, sa: Double
+        let half = Double(cropSize) / 2
+
+        func toSource(_ x: Double, _ y: Double) -> (Double, Double) {
+            let dx = x - half, dy = y - half
+            return (center.x + ca * dx - sa * dy, center.y + sa * dx + ca * dy)
+        }
+
+        func toCrop(_ p: Vec3) -> Vec3 {
+            let k = ca * ca + sa * sa, dx = p.x - center.x, dy = p.y - center.y
+            return Vec3((ca * dx + sa * dy) / k + half, (ca * dy - sa * dx) / k + half, p.z / k.squareRoot())
+        }
+    }
+
+    /// 두 눈을 수평으로, 얼굴 높이의 1.6배 정사각형.
+    private static func cropFrame(_ landmarks: [Vec3]) -> CropFrame {
         let pts = Array(landmarks.prefix(468))
         let re = mean(FaceIndex.rightEye.map { pts[$0] }), le = mean(FaceIndex.leftEye.map { pts[$0] })
         let angle = atan2(le.y - re.y, le.x - re.x)
@@ -15,12 +31,18 @@ public enum HalfFace {
         let faceH = (ys.max()! - ys.min()!) / max(cos(angle), 0.5)
         let side = max(faceH, xs.max()! - xs.min()!) * margin
         let size = Double(cropSize), inv = side / size
-        // 정방향: 중심 기준 angle 만큼 회전 + 확대 후 가운데로. 여기서는 역방향으로 입력 위치를 구함.
-        let ca = cos(angle) * inv, sa = sin(angle) * inv
-        return img.remapped(width: cropSize, height: cropSize) { x, y in
-            let dx = Double(x) - size / 2, dy = Double(y) - size / 2
-            return (c.x + ca * dx - sa * dy, c.y + sa * dx + ca * dy)
-        }
+        return CropFrame(center: c, ca: cos(angle) * inv, sa: sin(angle) * inv)
+    }
+
+    public static func alignCrop(_ img: RGBImage, landmarks: [Vec3]) -> RGBImage {
+        let f = cropFrame(landmarks)
+        return img.remapped(width: cropSize, height: cropSize) { f.toSource(Double($0), Double($1)) }
+    }
+
+    /// 원본 랜드마크를 정렬 크롭 좌표로.
+    public static func alignLandmarks(_ landmarks: [Vec3]) -> [Vec3] {
+        let f = cropFrame(landmarks)
+        return landmarks.map(f.toCrop)
     }
 
     static func midline(_ lm: [Vec3], height: Int) -> [Double] {
@@ -50,6 +72,17 @@ public enum HalfFace {
 
     static func ovalMask(_ lm: [Vec3], _ w: Int, _ h: Int) -> Mask {
         hull(lm, [FaceIndex.oval], w, h, dilate: false).symmetrized(midline: midline(lm, height: h))
+    }
+
+    /// 얼굴 윤곽 안, 눈·눈썹, 피부(눈·코·입 제외)
+    static func regions(_ lm: [Vec3], _ w: Int, _ h: Int) -> (oval: Mask, eyes: Mask, skin: Mask) {
+        let oval = ovalMask(lm, w, h), mid = midline(lm, height: h)
+        func part(_ p: [[Int]]) -> Mask { hull(lm, p, w, h, dilate: true).symmetrized(midline: mid) }
+        let eyes = part(FaceIndex.eyes).combine(oval) { $0 && $1 }
+        let nose = part(FaceIndex.nose), mouth = part(FaceIndex.mouth)
+        var skin = oval
+        for i in skin.on.indices { skin.on[i] = oval.on[i] && !eyes.on[i] && !nose.on[i] && !mouth.on[i] }
+        return (oval, eyes, skin)
     }
 
     /// 얼굴 윤곽 밖(머리카락·배경)을 회색으로.
@@ -114,12 +147,7 @@ public enum HalfFace {
         let w = img.width, h = img.height
         let (L, A, B) = img.lab
         let mid = midline(lm, height: h)
-        let oval = ovalMask(lm, w, h)
-        func part(_ p: [[Int]]) -> Mask { hull(lm, p, w, h, dilate: true).symmetrized(midline: mid) }
-        let eyes = part(FaceIndex.eyes).combine(oval) { $0 && $1 }
-        let nose = part(FaceIndex.nose), mouth = part(FaceIndex.mouth)
-        var skin = oval
-        for i in skin.on.indices { skin.on[i] = oval.on[i] && !eyes.on[i] && !nose.on[i] && !mouth.on[i] }
+        let (oval, eyes, skin) = regions(lm, w, h)
         let blur = filter3(L, width: w, height: h, [1, 2, 1, 2, 4, 2, 1, 2, 1].map { $0 / 16 })
         let lap = filter3(blur, width: w, height: h, [0, 1, 0, 1, -4, 1, 0, 1, 0])
         let gx = filter3(L, width: w, height: h, [-1, 0, 1, -2, 0, 2, -1, 0, 1])

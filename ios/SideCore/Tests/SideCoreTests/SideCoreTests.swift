@@ -77,6 +77,53 @@ final class SideCoreTests: XCTestCase {
         }
     }
 
+    struct LightFixture: Decodable {
+        struct Case: Decodable {
+            let rgb, corrected: Data
+            let yaw, strength, sideEV, excessEV, backlightEV, clipped, exposure, localExposure: Double
+            let zero, full: [Double]
+            let reshoot: Bool
+            let preset: String
+        }
+        let landmarks: [[Double]]
+        let cases: [Case]
+    }
+
+    func testLightingMatchesPython() throws {
+        let f = try load("light", LightFixture.self), lm = vec(f.landmarks)
+        XCTAssertTrue(f.cases.contains { $0.reshoot })
+        for (n, c) in f.cases.enumerated() {
+            let img = RGBImage(width: 224, height: 224, pixels: [UInt8](c.rgb))
+            let r = try XCTUnwrap(LightReport(img, landmarks: lm, yaw: c.yaw, strength: c.strength))
+            print("[조명 \(n)] 파이썬 \(c.excessEV) \(c.exposure) \(c.localExposure) 스위프트 \(r.excessEV) \(r.exposure) \(r.localExposure)")
+            for (a, b) in [(r.sideEV, c.sideEV), (r.excessEV, c.excessEV), (r.backlightEV, c.backlightEV),
+                           (r.exposure, c.exposure), (r.localExposure, c.localExposure)] {
+                XCTAssertEqual(a, b, accuracy: 0.03)
+            }
+            for (a, b) in [(r.zero.x, c.zero[0]), (r.zero.y, c.zero[1]), (r.full.x, c.full[0]), (r.full.y, c.full[1])] {
+                XCTAssertEqual(a, b, accuracy: 0.01)
+            }
+            XCTAssertEqual(r.clipped, c.clipped, accuracy: 0.01)
+            XCTAssertEqual(r.shouldReshoot, c.reshoot)
+            XCTAssertEqual(LightReport.sideExcess(img, landmarks: lm, yaw: c.yaw), r.excessEV, accuracy: 1e-9)
+            assertClose(r.corrected(img), c.corrected, mean: 1.5, "조명 보정 \(n)")
+            // 프리셋: 매번 바뀌는 ID 와 숫자를 빼면 글자까지 같아야 함
+            func shape(_ s: String) -> String {
+                s.replacingOccurrences(of: "\"[0-9A-F]{32}\"", with: "ID", options: .regularExpression)
+                    .replacingOccurrences(of: "[+-]?[0-9]+\\.[0-9]+", with: "N", options: .regularExpression)
+            }
+            XCTAssertEqual(shape(r.lightroomPreset(name: "시험 & 프리셋")), shape(c.preset))
+        }
+    }
+
+    func testAlignedLandmarks() throws {
+        let f = try load("image", ImageFixture.self)
+        // 크롭에서 다시 찾은 랜드마크와 몇 픽셀 안에서 맞아야 함
+        let moved = HalfFace.alignLandmarks(vec(f.landmarks)), found = vec(f.cropLandmarks)
+        let d = zip(moved, found).map { hypot($0.x - $1.x, $0.y - $1.y) }
+        XCTAssertLessThan(d.reduce(0, +) / Double(d.count), 3)
+    }
+
     func testCoachMatchesPython() throws {
         let f = try load("coach", CoachFixture.self)
         for c in f.cases {
