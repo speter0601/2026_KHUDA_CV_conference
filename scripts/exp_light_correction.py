@@ -5,6 +5,7 @@
 
 K-Face 의 옆 조명(L16 왼쪽, L28 오른쪽)은 좌우 차가 4~6EV 라 실제 셀카보다 훨씬 세다. 빛은 더해지므로
 정면광 사진(L1)과 선형광에서 섞어 정면 카메라 기준 좌우 차 1EV, 2EV 인 사진을 만든다. 기준(정답)은 L1 원본.
+K-Face 샘플은 한 사람(17111302)이고 S001~S006 은 착용 조건(안경·모자 등)이다. 그래서 사람 단위 검정은 하지 않는다.
 노출: auto = 카메라마다 얼굴 밝은 부분을 L1 에 맞춤(폰 자동 노출), fixed = 정면 카메라의 노출을 다른 각도에도 사용.
 """
 from __future__ import annotations
@@ -31,17 +32,17 @@ def build(data: Path):
     from khuda_cv.face import FaceAnalyzer
     from khuda_cv.lighting import apply_correction, diagnose, to_linear, to_srgb
 
-    def read(person, light, expr, cam):
-        f = next((data / person / f"L{light}").glob(f"E*{expr}/*_C{cam}.jpg"))
+    def read(wear, light, expr, cam):
+        f = next((data / wear / f"L{light}").glob(f"E*{expr}/*_C{cam}.jpg"))
         return cv2.cvtColor(cv2.imread(str(f)), cv2.COLOR_BGR2RGB)
 
     rows, crops = [], []
     with FaceAnalyzer() as fa:
-        for person in sorted(p.name for p in data.iterdir() if p.is_dir()):
+        for wear in sorted(p.name for p in data.iterdir() if p.is_dir()):
             for expr in (1, 2, 3):
                 weight, gain = {}, {}
                 for cam in (FRONT, *LEFT, *RIGHT):   # 정면이 먼저: 섞는 비율과 노출을 정함
-                    ref = read(person, 1, expr, cam)
+                    ref = read(wear, 1, expr, cam)
                     r = fa.analyze(ref)
                     ref_crop = align_crop(ref, r.landmarks_px)
                     q = fa.analyze(ref_crop)
@@ -56,7 +57,7 @@ def build(data: Path):
 
                     conds = {("ref", 0, ex): ref_crop for ex in ("auto", "fixed")}
                     for side, light in SIDE_LIGHTS.items():
-                        s_lin = to_linear(read(person, light, expr, cam))
+                        s_lin = to_linear(read(wear, light, expr, cam))
                         for lev in LEVELS:
                             key = (side, lev)
                             if cam == FRONT:
@@ -74,29 +75,28 @@ def build(data: Path):
                     for (side, lev, ex), img in conds.items():
                         rep = dataclasses.replace(diagnose(img, lm, q.yaw), exposure=0.0)  # 좌우 보정만 시험
                         for v, out in (("orig", img), ("corrected", apply_correction(img, rep))):
-                            rows.append(dict(person=person, expr=expr, cam=cam, side=side, level=lev, exposure=ex,
+                            rows.append(dict(wear=wear, expr=expr, cam=cam, side=side, level=lev, exposure=ex,
                                              version=v, excess_ev=rep.excess_ev, local_ev=rep.local_exposure))
                             crops.append(out)
-            print(f"  {person} 합성 완료", flush=True)
+            print(f"  {wear} 합성 완료", flush=True)
     return rows, crops
 
 
 def report(path: Path):
     import pandas as pd
-    from scipy.stats import ttest_1samp
 
     df = pd.read_csv(path)
     for ex, x in df.groupby("exposure"):
         x = x.copy()
-        ref = x[(x.side == "ref") & (x.version == "orig")].set_index(["person", "expr", "cam"]).score
-        x["loss"] = x.score - ref.reindex(pd.MultiIndex.from_frame(x[["person", "expr", "cam"]])).values
+        ref = x[(x.side == "ref") & (x.version == "orig")].set_index(["wear", "expr", "cam"]).score
+        x["loss"] = x.score - ref.reindex(pd.MultiIndex.from_frame(x[["wear", "expr", "cam"]])).values
         x = x[x.side != "ref"]
-        front = x[x.cam == FRONT].groupby(["level", "person", "version"]).loss.mean().unstack()
+        front = x[x.cam == FRONT].groupby(["level", "wear", "version"]).loss.mean().unstack()
         print(f"\n=== 노출 {ex}\n정면 셀카 점수 변화 (정면광 대비)\n{front.groupby('level').mean().round(3)}")
         for lev in LEVELS:
             g = front.loc[lev].corrected - front.loc[lev].orig
-            print(f"  {lev}EV: 보정 이득 {g.mean():+.3f}, 좋아진 사람 {(g > 0).sum()}/{len(g)}, p = {ttest_1samp(g, 0).pvalue:.4f}")
-        w = x.pivot_table(index=["person", "expr", "level", "version", "side"], columns="cam", values="score")
+            print(f"  {lev}EV: 보정 이득 {g.mean():+.3f}, 좋아진 착용 조건 {(g > 0).sum()}/{len(g)}")
+        w = x.pivot_table(index=["wear", "expr", "level", "version", "side"], columns="cam", values="score")
         D = (w[list(LEFT)].mean(axis=1) - w[list(RIGHT)].mean(axis=1)).unstack("side")
         out = pd.DataFrame({"왼쪽 빛 D − 오른쪽 빛 D": D.L - D.R, "판정 부호 뒤집힘": (D.L * D.R < 0).astype(float)})
         print(out.groupby(["level", "version"]).mean().round(3))

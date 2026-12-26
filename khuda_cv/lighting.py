@@ -24,8 +24,8 @@ from .halfface import midline_x, region_masks
 # 진단 기준 (EV). 데이터로 정한 값이 아니라 시작값.
 SIDE_OK, SIDE_RESHOOT = 0.5, 2.0     # 좌우 차이: 이하면 균일 / 이상이면 보정보다 재촬영
 MAX_LOCAL_EV, MAX_GLOBAL_EV = 2.0, 1.0
-YAW_EV_PER_DEG = 0.06                # 고른 정면광에서도 고개를 돌리면 생기는 좌우 차 (K-Face L1, 6명)
-RAMP_GAIN = 1.0                      # 어두운 쪽 노출 / 좌우 차이. 2 로 하면 과보정 (K-Face 6명 합성 조명 실험, docs/lighting.md)
+YAW_EV_PER_DEG = 0.06                # 고른 정면광에서도 고개를 돌리면 생기는 좌우 차 (K-Face L1, 1명 × 착용 6조건)
+RAMP_GAIN = 1.0                      # 어두운 쪽 노출 / 좌우 차이. 2 로 하면 과보정 (K-Face 1명 합성 조명 실험, docs/lighting.md)
 BACKLIGHT_EV = 1.5
 HIGHLIGHT_TARGET = 0.60              # 얼굴 밝은 부분(95백분위)의 목표 선형 밝기
 
