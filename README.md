@@ -19,6 +19,8 @@ for khuda_cv conference datasets, and for developers
 | `scripts/analyze_sides.py` | 다각도 데이터로 사람별 왼얼/오얼 판정, RQ1·RQ2 예비, 재판정 안정성 |
 | `scripts/exp_backbones.py` | 점수 백본 비교 (CLIP vs DINOv2) |
 | `scripts/exp_pointnet.py` | 랜드마크 점구름(PointNet) vs 좌표 Ridge vs 기하 특징 |
+| `ios/` | 아이폰 앱: 판정부터 추천 각도 촬영까지 (`ios/README.md`) |
+| `scripts/export_ios.py` | 아이폰 앱용 모델·파라미터 내보내기 |
 | `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |
 | `docs/capture_protocol.md` | 팀 캡처·설문 절차 (V2, V3(c), V5, RQ4) |
 
