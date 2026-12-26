@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>왼얼사 오얼사 판정</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>나는 왼얼사일까, 오얼사일까</h1>
+  <p>왼얼사는 ‘왼쪽 얼굴 사수’, 오얼사는 ‘오른쪽 얼굴 사수’의 줄임말이에요. 카메라 앞에서 고개를 좌우로 돌리면 어느 쪽 얼굴이 더 잘 나오는지 판정해 드려요.</p>
+</header>
+<main>
+  <section id="stage" aria-label="카메라 화면">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div id="intro">
+      <svg viewBox="0 0 300 200" role="img" aria-label="정면을 본 뒤 고개를 양쪽으로 돌리는 그림">
+        <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+          <g stroke="var(--right)"><ellipse cx="55" cy="105" rx="30" ry="40"/><path d="M36 98h1M55 98h1M40 125q7 5 14 0M38 106l-6 8h7"/></g>
+          <g stroke="var(--paper)"><ellipse cx="150" cy="100" rx="42" ry="54"/><path d="M133 92h1M167 92h1M138 126q12 9 24 0M150 98v12"/></g>
+          <g stroke="var(--left)"><ellipse cx="245" cy="105" rx="30" ry="40"/><path d="M264 98h-1M245 98h-1M260 125q-7 5-14 0M262 106l6 8h-7"/></g>
+        </g>
+      </svg>
+      <button id="start" disabled>모델 받는 중</button>
+      <progress id="load" max="1" value="0"></progress>
+      <p id="loadtext" role="status">처음 한 번만 약 140MB를 받아요</p>
+    </div>
+  </section>
+  <section id="panel">
+    <div id="guide">
+      <h2 id="title">이렇게 진행해요</h2>
+      <p id="detail" aria-live="polite">카메라를 켜면 아래 순서대로 안내해요. 앞에서 빛을 받는 밝은 곳이 가장 정확해요.</p>
+      <ol id="steps">
+        <li data-k="front"><span>정면 보기</span><i><b></b></i></li>
+        <li data-k="left"><span>왼뺨이 보이게 천천히 돌리기</span><i><b></b></i></li>
+        <li data-k="right"><span>오른뺨이 보이게 천천히 돌리기</span><i><b></b></i></li>
+        <li data-k="score"><span>점수 계산</span><i><b></b></i></li>
+      </ol>
+      <details id="selfiebox">
+        <summary>잘 나온 셀카도 함께 분석하기 (선택)</summary>
+        <p>왼얼, 오얼 셀카를 각각 2장 이상 고르면 판정 근거에 더해져요. 카메라를 켜기 전에 골라 주세요.</p>
+        <label class="check"><input type="checkbox" id="mirrored"> 거울처럼 좌우 반전돼 저장된 사진이에요</label>
+        <label class="file"><input type="file" id="selfies" accept="image/*" multiple disabled><span>셀카 고르기</span></label>
+        <p id="selfietext" role="status"></p>
+      </details>
+    </div>
+    <div id="result" hidden></div>
+  </section>
+</main>
+<footer>
+  <p>카메라 영상과 사진은 이 브라우저 안에서만 계산하고 어디에도 보내거나 저장하지 않아요.</p>
+  <p>점수는 얼굴 사진 평점 데이터를 배운 모델의 값이라 사람의 가치를 뜻하지 않아요. KHUDA 정기학술제 연구용 시연입니다.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
