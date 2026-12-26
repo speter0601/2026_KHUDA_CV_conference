@@ -124,7 +124,7 @@ struct MeasureView: View {
 }
 
 /// 빛 방향 안내. 밝은 쪽으로 몸을 돌리면 빛이 정면에서 온다.
-/// 어느 쪽이 밝아야 유리한지는 빛의 세기에 따라 달라서(docs/lighting.md) 늘 고른 빛을 권한다.
+/// 어느 쪽 빛이 유리한지는 아직 모르므로(한 사람 예비 결과뿐, docs/lighting.md) 늘 고른 빛을 권한다.
 struct LightRow: View {
     let light: Double?
 

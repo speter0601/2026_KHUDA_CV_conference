@@ -2,7 +2,7 @@ import Foundation
 
 /// 셀카 조명 진단과 보정. 파이썬 khuda_cv/lighting.py 와 같은 계산 (근거: docs/lighting.md).
 /// 사용자 사진을 보기 좋게 하는 용도이고, 왼얼/오얼 판정에는 쓰지 않는다.
-/// 밝은 쪽이 항상 유리하지는 않으므로(셀카 수준의 옆빛에서는 오히려 불리) 안내는 늘 "빛을 정면에서"로 한다.
+/// 어느 쪽 빛이 유리한지는 아직 모른다(한 사람 예비 결과뿐, docs/lighting.md). 그래서 안내는 늘 "빛을 정면에서"로 한다.
 public struct LightReport: Sendable, Equatable {
     /// 이하면 고른 빛 / 이상이면 보정보다 다시 찍기 (EV, 2배 = 1EV)
     public static let sideOK = 0.5, sideReshoot = 2.0
