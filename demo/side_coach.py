@@ -7,7 +7,7 @@
     python demo/side_coach.py --video test.mp4 --headless       # 영상으로 시험
 
 단계: (셀카 폴더 분석) → 1 정면 스캔 → 2 왼뺨 보이게 돌리기 → 3 오른뺨 보이게 돌리기 → 결과
-결과: "당신은 왼얼사입니다 (왼얼 우세 지수 84/100)" + 근거별 점수 + 이유 + 추천 각도.
+결과: "당신은 왼얼사입니다" + 점수(−100 오얼 ~ 0 ~ +100 왼얼) + 좌우 차이 크기 + 확실한 정도 + 추천 각도.
 키: q 끝내기, r 처음부터, a 조명·장소 바꿔 한 번 더 측정(결과 합산), s 보고서 저장(outputs/reports/), m 거울 화면.
 한 번 측정은 그때 조명에 흔들리므로(연구 V5), 확실한 판정은 조명을 바꿔 2~3번 측정해 합산하는 것을 권장.
 필요한 파일: models/face_landmarker.task(자동 받기), models/scorer.npz, models/side_function.json
@@ -28,11 +28,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "demo"))
 
 from khuda_cv.coach import SideCoach  # noqa: E402
-from khuda_cv.face import FaceAnalyzer  # noqa: E402
+from khuda_cv.face import FaceAnalyzer, imwrite  # noqa: E402
 from khuda_cv.scorer import BeautyScorer  # noqa: E402
-from live_side import COL_LEFT, COL_RIGHT, TextDrawer, choose_camera, draw_curve, open_camera  # noqa: E402
+from live_side import COL_LEFT, COL_RIGHT, TextDrawer, Window, choose_camera, draw_curve, open_camera  # noqa: E402
 
-PANEL_W = 460
+PANEL_W = 480
+VIEW_W = 960  # 카메라 화면을 줄여 결과 패널 글씨가 작아지지 않게
 WHITE, GRAY, DARK = (255, 255, 255), (170, 170, 170), (25, 25, 25)
 
 
@@ -41,17 +42,30 @@ def draw_progress(img, p, x, y, w, h, col=(120, 200, 120)):
     cv2.rectangle(img, (x, y), (x + int(w * np.clip(p, 0, 1)), y + h), col, -1)
 
 
-def draw_index_bar(img, index, x, y, w, h):
-    """0(오얼) ~ 100(왼얼) 막대."""
+def draw_index_bar(img, score, x, y, w, h):
+    """-100(오얼) ~ 0 ~ +100(왼얼) 막대. 눈금 = 조금 기움(38)·약한(68)·확정(90) 경계."""
     cv2.rectangle(img, (x, y), (x + w, y + h), (60, 60, 60), -1)
-    for t in (5, 16, 84, 95):
-        tx = x + int(w * t / 100)
+    for t in (-90, -68, -38, 38, 68, 90):
+        tx = x + int(w * (t + 100) / 200)
         cv2.line(img, (tx, y), (tx, y + h), (100, 100, 100), 1)
     mid = x + w // 2
-    pos = x + int(w * index / 100)
-    col = COL_LEFT if index >= 50 else COL_RIGHT
+    cv2.line(img, (mid, y - 3), (mid, y + h + 3), WHITE, 1)
+    pos = x + int(w * (np.clip(score, -100, 100) + 100) / 200)
+    col = COL_LEFT if score >= 0 else COL_RIGHT
     cv2.rectangle(img, (min(mid, pos), y), (max(mid, pos), y + h), col, -1)
     cv2.circle(img, (pos, y + h // 2), h // 2 + 3, WHITE, -1)
+
+
+def verdict_line(r) -> str:
+    v = r["verdict"]
+    return f"당신은 {v}입니다" if v.endswith("사") else v
+
+
+def score_line(r) -> str:
+    sc = r["score"]
+    side = "왼얼" if sc >= 0 else "오얼"
+    hi = "왼쪽" if r["size"] >= 0 else "오른쪽"
+    return f"{side} 쪽 {abs(sc):.0f}점 · {hi}이 {abs(r['size']):.2f}점 높음 · 확실한 정도 {r['certainty']}"
 
 
 def render(frame_bgr, coach: SideCoach, td: TextDrawer, res, used: bool, mirror: bool):
@@ -65,6 +79,9 @@ def render(frame_bgr, coach: SideCoach, td: TextDrawer, res, used: bool, mirror:
         x0, y0 = pts.min(0).astype(int)
         x1, y1 = pts.max(0).astype(int)
         cv2.rectangle(view, (x0, y0), (x1, y1), col, 2)
+    if w > VIEW_W:
+        h, w = h * VIEW_W // w, VIEW_W
+        view = cv2.resize(view, (w, h), interpolation=cv2.INTER_AREA)
     if h < 680:  # 결과 글이 다 들어가도록 아래를 채움
         view = np.vstack([view, np.full((680 - h, w, 3), DARK, np.uint8)])
         h = 680
@@ -84,12 +101,13 @@ def render(frame_bgr, coach: SideCoach, td: TextDrawer, res, used: bool, mirror:
         items.append(("각도별 점수 (왼쪽 = 오얼, 오른쪽 = 왼얼)", (16, 254), 13, GRAY))
     if coach.result:
         r = coach.result
-        col = COL_LEFT if r["index_left"] >= 50 else COL_RIGHT
-        items.append((f"당신은 {r['verdict']}" + ("입니다" if "없음" not in r["verdict"] else ""), (16, 290), 30, col))
-        items.append((f"왼얼 우세 지수 {r['index_left']:.0f} / 100", (16, 332), 18, WHITE))
-        draw_index_bar(panel, r["index_left"], 16, 362, PANEL_W - 32, 14)
-        items.append(("오얼사", (16, 380), 13, GRAY))
-        items.append(("왼얼사", (PANEL_W - 60, 380), 13, GRAY))
+        col = COL_LEFT if r["score"] >= 0 else COL_RIGHT
+        items.append((verdict_line(r), (16, 290), 28, col))
+        items.append((score_line(r), (16, 332), 17, WHITE))
+        draw_index_bar(panel, r["score"], 16, 362, PANEL_W - 32, 14)
+        items.append(("오얼 -100", (16, 380), 13, GRAY))
+        items.append(("0", (16 + (PANEL_W - 32) // 2 - 4, 380), 13, GRAY))
+        items.append(("+100 왼얼", (PANEL_W - 84, 380), 13, GRAY))
         y = 408
         for k, e in r["evidence"].items():
             ns = f", {e['n_sessions']}회" if e.get("n_sessions", 1) > 1 else ""
@@ -98,9 +116,6 @@ def render(frame_bgr, coach: SideCoach, td: TextDrawer, res, used: bool, mirror:
         if r.get("best_angle"):
             items.append(("추천: " + r["best_angle"], (16, y + 4), 14, (140, 230, 140)))
             y += 26
-        for t in r.get("reasons", [])[:3]:
-            items.append(("왜: " + t, (16, y), 13, GRAY))
-            y += 20
         if r.get("warning"):
             items.append(("주의: " + r["warning"], (16, y + 4), 13, (80, 180, 255)))
     td.put(panel, items)
@@ -112,8 +127,8 @@ def save_report(coach: SideCoach, canvas, out_dir: Path) -> Path:
     stamp = time.strftime("%Y%m%d_%H%M%S")
     rep = coach.report()
     rep["evidence"] = {k: {kk: vv for kk, vv in v.items()} for k, v in rep["evidence"].items()}
-    json.dump(rep, open(out_dir / f"side_report_{stamp}.json", "w"), ensure_ascii=False, indent=1, default=float)
-    cv2.imwrite(str(out_dir / f"side_report_{stamp}.png"), canvas)
+    json.dump(rep, open(out_dir / f"side_report_{stamp}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=float)
+    imwrite(out_dir / f"side_report_{stamp}.png", canvas)
     return out_dir / f"side_report_{stamp}.json"
 
 
@@ -144,7 +159,7 @@ def main():
         print("카메라/영상을 열 수 없음")
         return
     mirror = not args.video
-    canvas = None
+    canvas = window = None
     last = np.zeros((480, 640, 3), np.uint8)
     with FaceAnalyzer(video=True) as fa:
         t0 = time.time()
@@ -171,9 +186,10 @@ def main():
                 if coach.phase == "done" and videos:  # 남은 프레임 건너뛰고 다음 영상
                     cap.set(cv2.CAP_PROP_POS_FRAMES, cap.get(cv2.CAP_PROP_FRAME_COUNT))
                 continue
-            cv2.imshow("KHUDA - 왼얼사/오얼사 판정", canvas)
+            window = window or Window("KHUDA - side coach (q: quit)", canvas.shape)  # 윈도우는 한글 창 제목이 깨짐
+            window.show(canvas)
             k = cv2.waitKey(1) & 0xFF
-            if k == ord("q"):
+            if k == ord("q") or window.closed():
                 break
             if k == ord("r"):
                 coach.reset()
@@ -186,13 +202,14 @@ def main():
     cap.release()
     if coach.result is None and coach.phase != "front":
         coach.result = coach.finalize()  # 영상이 끝났으면 모인 만큼으로 결론
+        if coach.result is None:
+            print("\n판정 못 함: 왼뺨과 오른뺨을 비슷한 각도로 돌린 사진이 모자랍니다. 다시 재 주세요.")
     if coach.result:
         r = coach.result
-        print(f"\n결과: {r['verdict']}  (왼얼 우세 지수 {r['index_left']:.0f}/100)")
+        print(f"\n결과: {verdict_line(r)}  ({score_line(r)})")
+        print("  점수: −100(오얼) ~ 0 ~ +100(왼얼). |점수| 38 이상 기움, 68 이상 약한 판정, 90 이상 판정")
         for k, e in r["evidence"].items():
             print(f"  {e['name']}: {e['value']:+.3f} (z {e['z']:+.1f})")
-        for t in r["reasons"]:
-            print("  왜:", t)
         if r.get("best_angle"):
             print("  추천:", r["best_angle"])
         if canvas is not None:

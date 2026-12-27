@@ -44,7 +44,7 @@ def extract(data: Path, step: int, out: Path):
                              "roll": r.roll, "asym_index": r.features["asym_index"], "score": s})
             print(f"  {sd.name}: {sum(1 for x in rows if x['person'] == sd.name)}장", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="") as fp:
+    with open(out, "w", newline="", encoding="utf-8") as fp:
         w = csv.DictWriter(fp, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
@@ -75,7 +75,7 @@ def main():
     if args.frames:
         rows = []
         for f in str(args.frames).split(","):
-            with open(f) as fp:
+            with open(f, encoding="utf-8") as fp:
                 rows += [{k: (v if k in ("person", "frame") else float(v)) for k, v in r.items()}
                          for r in csv.DictReader(fp)]
     else:

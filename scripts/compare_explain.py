@@ -83,7 +83,7 @@ def main():
         R["coef_D_face_by_eth"][g] = {c: [float(mm.params[c]), float(mm.bse[c])] for c in cols} | {"n": int(len(s))}
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    json.dump(R, open(args.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(R, open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"n = {R['n']}, D_half vs D_face r = {R['r_D_half_D_face']:.2f}, SD {R['sd']}")
     for t, res in R["cv_r2"].items():
         print(t, {k: round(v, 3) for k, v in res.items()})

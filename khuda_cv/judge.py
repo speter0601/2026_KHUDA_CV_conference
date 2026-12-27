@@ -66,7 +66,7 @@ class SideJudge:
         z = diff / se if se > 0 else float("inf")
         allL = [x for v in self.data["left"].values() for x in v]
         allR = [x for v in self.data["right"].values() for x in v]
-        res.update(ready=True, diff=diff, z=z, mean_left=sum(allL) / nl, mean_right=sum(allR) / nr)
+        res.update(ready=True, diff=diff, z=z, n_pair=den, mean_left=sum(allL) / nl, mean_right=sum(allR) / nr)
         if abs(diff) < self.min_diff or abs(z) < 2:
             res["verdict"] = "차이 거의 없음"
         else:

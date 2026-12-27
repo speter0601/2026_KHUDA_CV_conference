@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>어느 사진이 더 잘 나왔나요?</title>
+<meta name="claude:search" content="같은 사람의 사진 두 장 중 더 잘 나온 쪽을 고르는 40문항 투표 페이지. 사진을 누르면 다음 쌍으로 넘어가고, 끝나면 결과 코드를 복사해 보낸다. 흰 바탕에 얼굴 사진 두 장이 나란히 나오는 설문.">
+<style>
+:root{color-scheme:light;--ink:#17191e;--soft:#565c67;--line:#dfe2e7;--go:#2f66e6}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#fff;color:var(--ink);font:17px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{flex:1;width:min(860px,100%);margin:0 auto;padding:20px 16px 12px}
+h1{font-size:clamp(27px,6.4vw,42px);line-height:1.15;letter-spacing:-.03em;margin:0 0 12px;text-wrap:balance}
+#trial h1{font-size:clamp(21px,5.2vw,30px);margin:10px 0 14px}
+p{margin:0 0 12px;max-width:44em}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 14px}
+#intro .pair{max-width:480px}
+.pair img{display:block;width:100%;aspect-ratio:4/5;object-fit:cover;background:#eef0f3;border-radius:12px}
+.pair img.m{transform:scaleX(-1)}
+.pair button{padding:0;border:0;border-radius:16px;background:none;outline:4px solid transparent;outline-offset:-1px;cursor:pointer;touch-action:manipulation}
+.pair button.on{outline-color:var(--ink)}
+.loading img{visibility:hidden}.loading button{background:#eef0f3}
+@media(hover:hover){.pair button:hover{outline-color:var(--line)}.pair button.on{outline-color:var(--ink)}}
+.go,.sub{font:inherit;font-weight:700;min-height:48px;padding:10px 22px;border:0;border-radius:12px;background:var(--go);color:#fff;cursor:pointer}
+.sub{background:#eef0f3;color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+textarea{display:block;width:100%;height:6.5em;margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:12px;font:16px/1.45 ui-monospace,Consolas,monospace;color:var(--ink);background:#f6f7f9;resize:vertical}
+#copied{margin-top:12px}
+footer{width:min(860px,100%);margin:0 auto;padding:12px 16px 20px;font-size:14px;color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+  <section id="intro">
+    <h1>어느 사진이 더 잘 나왔나요?</h1>
+    <p>같은 사람의 사진이 두 장씩 나와요. 더 잘 나왔다고 느끼는 쪽을 눌러 주세요. 정답은 없으니 첫 느낌대로 고르면 돼요. 40쌍이고 3~4분쯤 걸려요. 아래는 예시예요.</p>
+    <div class="pair"><img src="img/ex0.jpg" alt=""><img class="m" src="img/ex1.jpg" alt=""></div>
+    <p>이름은 받지 않아요. 중간에 그만둬도 괜찮고, 마지막에 나오는 코드를 직접 보내야만 결과가 전달돼요.</p>
+    <button class="go" id="start">시작하기</button>
+  </section>
+  <section id="trial" hidden>
+    <div id="bar"><i></i></div>
+    <h1>더 잘 나온 사진을 눌러 주세요</h1>
+    <div class="pair" id="pair"><button aria-label="왼쪽 사진"><img alt=""></button><button aria-label="오른쪽 사진"><img alt=""></button></div>
+    <div class="row"><button class="sub" id="back">이전</button><span id="count" role="status"></span></div>
+  </section>
+  <section id="end" hidden>
+    <h1>고마워요! 코드를 보내면 끝이에요</h1>
+    <p>코드에는 고른 사진과 걸린 시간만 들어 있어요. 복사해서 투표를 부탁한 사람에게 보내 주세요.</p>
+    <textarea id="code" readonly aria-label="결과 코드"></textarea>
+    <div class="row"><button class="go" id="copy">코드 복사</button><button class="sub" id="again">이 기기로 다른 사람이 하기</button></div>
+    <p id="copied" role="status"></p>
+  </section>
+</main>
+<footer>KHUDA 정기학술제 연구용 투표. 사진: Face Research Lab London Set (DeBruine &amp; Jones, 2017), CC BY 4.0, 얼굴 둘레만 잘라 씀. 웹 실험에 쓰이는 데 동의한 참가자들의 사진이에요.</footer>
+<script>
+{
+  // 사진 이름: 얼굴 번호 + n(무표정)/s(미소) + 0(왼뺨)/1(오른뺨). 답은 얼굴마다 16진수 한 글자:
+  // 1 왼뺨 사진을 고름, 2 미소, 4 화면 오른쪽을 보게 맞춤, 8 왼뺨 사진이 왼쪽 자리. 읽는 쪽은 scripts/vote.py
+  const SET = "%SET%", N = 40, KEY = `khuda-vote-${SET}`, $ = (id) => document.getElementById(id);
+  const coin = () => +(Math.random() < 0.5);
+  let st = { done: [] }, shown = 0, busy = true;
+  try { st = JSON.parse(localStorage.getItem(KEY)) ?? st; } catch { /* 저장이 막힌 브라우저에서도 투표는 된다 */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* 위와 같음 */ } };
+  const file = (t, side) => `img/${String(t.i).padStart(2, "0")}${"ns"[t.e]}${side}.jpg`;
+  const sides = (t) => (t.p ? [0, 1] : [1, 0]);
+  const show = (id) => { for (const s of ["intro", "trial", "end"]) $(s).hidden = s !== id; };
+
+  function begin() {
+    const order = [...Array(N).keys()];
+    for (let i = N - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    st.t = order.map((i) => ({ i, e: coin(), f: coin(), p: coin() }));
+    st.pick = []; st.ms = 0;
+    keep(); render();
+  }
+  async function render() {
+    const k = st.pick.length;
+    if (k === N) return finish();
+    show("trial");
+    busy = true;
+    $("pair").classList.add("loading");
+    $("bar").firstChild.style.width = `${(100 * k) / N}%`;
+    $("count").textContent = `${k + 1} / ${N}`;
+    $("back").disabled = !k;
+    const t = st.t[k], imgs = [...$("pair").querySelectorAll("img")];
+    sides(t).forEach((s, j) => { imgs[j].src = file(t, s); imgs[j].className = s === t.f ? "" : "m"; imgs[j].parentNode.className = ""; }); // 두 장이 같은 방향을 보게 한쪽만 뒤집는다
+    try { await Promise.all(imgs.map((im) => im.decode())); } catch {
+      if (st.pick.length !== k) return;
+      $("count").textContent = "사진을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 다시 받는 중";
+      setTimeout(() => st.pick.length === k && render(), 2000);
+      return;
+    }
+    if (st.pick.length !== k) return;
+    $("pair").classList.remove("loading");
+    shown = performance.now(); busy = false;
+    if (st.t[k + 1]) for (const s of [0, 1]) new Image().src = file(st.t[k + 1], s);
+  }
+  function choose(j) {
+    if (busy || performance.now() - shown < 300) return; // 두 번 눌러 다음 쌍까지 고르는 실수 막기
+    busy = true;
+    $("pair").children[j].className = "on";
+    st.ms += performance.now() - shown;
+    setTimeout(() => { st.pick.push(+(sides(st.t[st.pick.length])[j] === 0)); keep(); render(); }, 160);
+  }
+  function finish() {
+    if (st.t) {
+      const hex = Array(N);
+      st.t.forEach((t, k) => { hex[t.i] = (st.pick[k] | (t.e << 1) | (t.f << 2) | (t.p << 3)).toString(16); });
+      const body = `${SET}-${hex.join("")}-${Math.round(st.ms / 1000)}`;
+      st.done.push(`KV-${body}-${[...body].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 97, 7)}`);
+      delete st.t; delete st.pick;
+      keep();
+    }
+    $("code").value = st.done.join("\n");
+    $("copied").textContent = st.done.length > 1 ? `이 기기에서 끝낸 투표 ${st.done.length}개의 코드가 모두 들어 있어요.` : "";
+    show("end");
+  }
+  $("start").onclick = $("again").onclick = begin;
+  [...$("pair").children].forEach((b, j) => { b.onclick = () => choose(j); });
+  $("back").onclick = () => { if (!busy) { st.pick.pop(); keep(); render(); } };
+  addEventListener("keydown", (e) => { if (!$("trial").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) choose(+(e.key === "ArrowRight")); });
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("code").value); $("copied").textContent = "복사했어요. 카카오톡 같은 곳에 붙여 넣어 보내 주세요."; } catch {
+      $("code").select();
+      $("copied").textContent = document.execCommand("copy") ? "복사했어요. 카카오톡 같은 곳에 붙여 넣어 보내 주세요." : "자동 복사가 막혀 있어요. 위 코드를 길게 눌러 복사해 주세요.";
+    }
+  };
+  if (st.t) render(); else if (st.done.length) finish();
+}
+</script>
+</body>
+</html>

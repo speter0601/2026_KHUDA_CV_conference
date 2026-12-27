@@ -69,7 +69,7 @@ export function alignCrop(im, lm, size = 224) {
   return { w: size, h: size, d };
 }
 
-// ---------------------------------------------------------------- 중심선·반쪽 합성
+// ---------------------------------------------------------------- 중심선·얼굴 영역
 const MIDLINE = [10, 151, 9, 8, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 164, 0, 11, 12, 13, 14, 15, 16, 17, 18, 200, 199, 175, 152];
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
   148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
@@ -88,17 +88,6 @@ function slopeFit(xs, ys) { // y = a x + b
 function midline(lm, h) {
   const [a, b] = slopeFit(MIDLINE.map((i) => lm[i][1]), MIDLINE.map((i) => lm[i][0]));
   return Float64Array.from({ length: h }, (_, y) => a * y + b);
-}
-
-/** [LL, RR]: 왼쪽 반쪽 + 거울상, 오른쪽 반쪽 + 거울상 (본인 왼쪽 = 화면 오른쪽) */
-export function composites(im, lm) {
-  const mid = midline(lm, im.h);
-  return [1, -1].map((sgn) => {
-    const d = new Uint8Array(im.d.length);
-    for (let y = 0; y < im.h; y++) for (let x = 0; x < im.w; x++)
-      sample(im, (x - mid[y]) * sgn >= 0 ? x : 2 * mid[y] - x, y, d, (y * im.w + x) * 3);
-    return { w: im.w, h: im.h, d };
-  });
 }
 
 function hull(pts) {
@@ -147,18 +136,10 @@ function polyMask(w, h, lm, polys, dilate) {
   for (const p of polys) fillHull(m, w, h, p.map((i) => lm[i]));
   return dilate ? morph(m, w, h, 1, 1) : m;
 }
-function sym(m, w, h, mid) {
-  return m.map((v, i) => {
-    const y = (i / w) | 0, x = Math.round(2 * mid[y] - (i % w));
-    return v || (x >= 0 && x < w ? m[y * w + x] : 0);
-  });
-}
-
-/** 얼굴 윤곽(좌우 대칭) 밖을 회색으로 */
-export function maskOutside(im, lm) {
-  const m = sym(polyMask(im.w, im.h, lm, [OVAL], false), im.w, im.h, midline(lm, im.h)), d = im.d.slice();
-  for (let i = 0; i < m.length; i++) if (!m[i]) d.fill(128, i * 3, i * 3 + 3);
-  return { w: im.w, h: im.h, d };
+/** 눈 뜬 정도: 눈 높이 ÷ 눈 너비의 양쪽 평균 */
+export function eyeOpen(lm) {
+  const d = (a, b) => Math.hypot(...lm[a].map((v, k) => v - lm[b][k]));
+  return (d(159, 145) / d(33, 133) + d(386, 374) / d(263, 362)) / 2;
 }
 
 /** 얼굴 안 좌우 밝기 차 (+ = 본인 왼쪽이 밝음) */
@@ -173,9 +154,9 @@ export function halfBrightness(im, lm) {
   return (l / nl - r / nr) / Math.max(a / n, 1);
 }
 
-// ---------------------------------------------------------------- 좌우 차이 특징
+// ---------------------------------------------------------------- 3D 모양
 /** 표준 얼굴에 닮음변환으로 맞춘 468점 (Horn 사원수 해) */
-function frontalize(lm) {
+export function frontalize(lm) {
   const P = lm.slice(0, 468).map((p) => [p[0], -p[1], -p[2]]);
   const cen = (a) => [0, 1, 2].map((k) => mean(a.map((p) => p[k])));
   const ms = cen(P), md = cen(CANON), M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
@@ -207,92 +188,43 @@ function frontalize(lm) {
   return P.map((p) => Q.map((r, a) => k * (r[0] * (p[0] - ms[0]) + r[1] * (p[1] - ms[1]) + r[2] * (p[2] - ms[2])) + md[a]));
 }
 
-/** 본인 왼쪽 − 오른쪽 모양 차이 (눈 사이 거리 단위) */
-export function sideFeatures(lm, im) {
-  const A = frontalize(lm), x0 = mean(MIDLINE.map((i) => A[i][0]));
-  const X = A.map((p) => Math.abs(p[0] - x0)), Y = A.map((p) => p[1]);
-  const dist = (a, b) => Math.hypot(...A[a].map((v, k) => v - A[b][k]));
-  const iod = dist(33, 263), sg = Math.sign(A[263][0] - x0), d = (r, l) => (l - r) / iod;
-  const at = (V, ids) => mean(ids.map((i) => V[i]));
-  const eye = (o, i, t, b) => ({ w: dist(o, i), h: dist(t, b), y: (Y[o] + Y[i]) / 2 });
-  const r = eye(33, 133, 159, 145), l = eye(263, 362, 386, 374);
-  const left = [...Array(468).keys()].filter((i) => sg * (A[i][0] - x0) > 0.02 * iod);
-  return {
-    eye_open: l.h / l.w - r.h / r.w,
-    eye_width: d(r.w, l.w),
-    eye_height_pos: d(r.y, l.y),
-    brow_raise: d(at(Y, [70, 63, 105, 66, 107]) - r.y, at(Y, [300, 293, 334, 296, 336]) - l.y),
-    mouth_corner: d(Y[61], Y[291]),
-    cheek_width: d(at(X, [234, 93, 132]), at(X, [454, 323, 361])),
-    jaw_width: d(at(X, [172, 136, 150]), at(X, [397, 365, 379])),
-    nose_wing: d(X[98], X[327]),
-    nose_tip_shift: (sg * (A[1][0] - x0)) / iod,
-    half_width: mean(left.map((i) => X[i] - X[MIRROR[i]])) / iod,
-    brightness: halfBrightness(im, lm),
-  };
+// ---------------------------------------------------------------- 돌린 좌우 사진끼리 부위 비교
+export const REGION_KO = { eyes_brows: "눈·눈썹", nose: "코", skin_contour: "피부·윤곽" }; // 입은 표정마다 뒤집혀(London 102명 r 0.21) 뺐다
+const PARTS = { eyes_brows: [EYES], nose: [NOSE], skin_contour: [[OVAL], [...EYES, ...NOSE, ...MOUTH]] };
+
+/** src 크롭의 한 부위를 아핀 맞춤으로 dst 크롭에 붙인 이미지 */
+function paste([a, pa], [b, pb], [polys, holes]) {
+  const { w, h } = b, ids = [...new Set(polys.flat())];
+  const c = (p, k) => mean(ids.map((i) => p[i][k])), ma = [c(pa, 0), c(pa, 1)], mb = [c(pb, 0), c(pb, 1)];
+  const S = (p, j, mp, q, k, mq) => ids.reduce((s, i) => s + (p[i][j] - mp[j]) * (q[i][k] - mq[k]), 0);
+  const xx = S(pa, 0, ma, pa, 0, ma), xy = S(pa, 0, ma, pa, 1, ma), yy = S(pa, 1, ma, pa, 1, ma), det = xx * yy - xy * xy;
+  const [m0, m1] = [0, 1].map((k) => { // 최소제곱 아핀 a → b
+    const tx = S(pa, 0, ma, pb, k, mb), ty = S(pa, 1, ma, pb, k, mb);
+    return [(tx * yy - ty * xy) / det, (ty * xx - tx * xy) / det];
+  });
+  const inv = m0[0] * m1[1] - m0[1] * m1[0], cut = holes && polyMask(w, h, pb, holes, true);
+  const d = b.d.slice();
+  polyMask(w, h, pb, polys, !holes).forEach((v, i) => {
+    if (!v || cut?.[i]) return;
+    const x = (i % w) - mb[0], y = ((i / w) | 0) - mb[1];
+    sample(a, (m1[1] * x - m0[1] * y) / inv + ma[0], (m0[0] * y - m1[0] * x) / inv + ma[1], d, i * 3);
+  });
+  return { w, h, d };
 }
 
-function toLab(im) { // OpenCV 8비트 Lab 과 같은 반올림
-  const n = im.w * im.h, L = new Float32Array(n), a = new Float32Array(n), b = new Float32Array(n);
-  const lin = Float64Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
-  for (let i = 0; i < n; i++) {
-    const R = lin[im.d[i * 3]], G = lin[im.d[i * 3 + 1]], B = lin[im.d[i * 3 + 2]];
-    const fx = f((0.412453 * R + 0.35758 * G + 0.180423 * B) / 0.950456), Yv = 0.212671 * R + 0.71516 * G + 0.072169 * B;
-    const fy = f(Yv), fz = f((0.019334 * R + 0.119193 * G + 0.950227 * B) / 1.088754);
-    L[i] = (Math.round((Yv > 0.008856 ? 116 * fy - 16 : 903.3 * Yv) * 2.55) * 100) / 255;
-    a[i] = Math.round(500 * (fx - fy)); b[i] = Math.round(200 * (fy - fz));
-  }
-  return { L, a, b };
+/** [왼얼, 뒤집은 오얼, (오얼 + 왼얼 부위, 왼얼 + 오얼 부위) x 부위] (halfface.turned_swaps) */
+export function turnedSwaps(left, lmL, right, lmR) {
+  const L = [left, lmL], R = [flip(right), MIRROR.map((j) => [right.w - 1 - lmR[j][0], lmR[j][1]])];
+  return [left, R[0], ...Object.values(PARTS).flatMap((p) => [paste(L, R, p), paste(R, L, p)])];
 }
-function filter3(src, w, h, k) { // 3x3, 가장자리 반사(101)
-  const ref = (v, n) => (v < 0 ? -v : v >= n ? 2 * n - 2 - v : v);
-  return src.map((_, i) => {
-    const x = i % w, y = (i / w) | 0;
-    let s = 0;
-    for (let q = 0; q < 9; q++) if (k[q]) s += k[q] * src[ref(y + ((q / 3) | 0) - 1, h) * w + ref(x + (q % 3) - 1, w)];
-    return s;
+
+/** 표준 얼굴에서 삼각형마다 어느 부위, 어느 쪽인지. 3D 지도 색칠용 */
+export function triangleRegions(tris) {
+  const P = CANON.map((v) => [v[0] * 100, v[1] * 100]);
+  const H = [["eyes_brows", EYES], ["nose", NOSE], ["mouth", MOUTH]].map(([k, qs]) => [k, qs.map((q) => hull(q.map((i) => P[i])))]);
+  return tris.map((t) => {
+    const x = mean(t.map((i) => P[i][0])), y = mean(t.map((i) => P[i][1]));
+    const inside = (h) => h.every((a, i) => { const b = h[(i + 1) % h.length]; return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0; });
+    return { k: H.find(([, hs]) => hs.some(inside))?.[0] ?? "skin_contour", left: x > 0 };
   });
 }
-
-/** 반쪽별 밝기·음영·색·질감·윤곽의 왼쪽 − 오른쪽 차이 */
-export function appearanceFeatures(im, lm) {
-  const { w, h } = im, { L, a, b } = toLab(im), mid = midline(lm, h);
-  const S = (polys, dil) => sym(polyMask(w, h, lm, polys, dil), w, h, mid);
-  const oval = S([OVAL], false), eyes = S(EYES, true).map((v, i) => v & oval[i]), nose = S(NOSE, true), mouth = S(MOUTH, true);
-  const skin = oval.map((v, i) => (v && !eyes[i] && !nose[i] && !mouth[i] ? 1 : 0));
-  const lap = filter3(filter3(L, w, h, [1, 2, 1, 2, 4, 2, 1, 2, 1].map((v) => v / 16)), w, h, [0, 1, 0, 1, -4, 1, 0, 1, 0]).map(Math.abs);
-  const gx = filter3(L, w, h, [-1, 0, 1, -2, 0, 2, -1, 0, 1]), gy = filter3(L, w, h, [-1, -2, -1, 0, 0, 0, 1, 2, 1]);
-  const big = morph(oval, w, h, 3, 1), small = morph(oval, w, h, 3, 0);
-  let sL = 0, sn = 0;
-  skin.forEach((v, i) => { if (v) { sL += L[i]; sn++; } });
-  const Lm = sL / sn, side = [[], []], ey = [[], []], band = [[], []];
-  for (let i = 0; i < L.length; i++) {
-    const dx = (i % w) - mid[(i / w) | 0], k = dx > 0 ? 0 : 1;
-    if (dx === 0) continue;
-    if (skin[i]) side[k].push(i);
-    if (eyes[i]) ey[k].push(i);
-    if (big[i] && !small[i]) band[k].push(Math.hypot(gx[i], gy[i]));
-  }
-  const std = (v) => { const m = mean(v); return Math.sqrt(mean(v.map((x) => (x - m) ** 2))); };
-  const [l, r] = side.map((s, k) => {
-    if (s.length < 30) return null;
-    const Ls = s.map((i) => L[i]);
-    return {
-      L_mean: mean(Ls), L_std: std(Ls), shade_slope: -slopeFit(s.map((i) => Math.abs((i % w) - mid[(i / w) | 0])), Ls)[0],
-      redness: mean(s.map((i) => a[i])), yellowness: mean(s.map((i) => b[i])), skin_texture: mean(s.map((i) => lap[i])),
-      shadow_frac: mean(Ls.map((v) => +(v < Lm - 15))), highlight_frac: mean(Ls.map((v) => +(v > Lm + 15))),
-      contour_edge: band[k].length ? mean(band[k]) : NaN, eye_contrast: ey[k].length > 10 ? std(ey[k].map((i) => L[i])) : NaN,
-    };
-  });
-  if (!l || !r) return {};
-  return Object.fromEntries(Object.keys(l).map((k) => [k, l[k] - r[k]]));
-}
-
-export const FEATURE_KO = {
-  eye_open: "눈 뜬 정도", eye_width: "눈 가로 길이", eye_height_pos: "눈 높이", brow_raise: "눈썹 높이(눈 기준)",
-  mouth_corner: "입꼬리 높이", cheek_width: "광대 폭", jaw_width: "턱선 폭", nose_wing: "콧볼 폭", nose_tip_shift: "코끝 치우침",
-  half_width: "반쪽 얼굴 전체 폭", brightness: "반쪽 밝기", L_mean: "피부 밝기", L_std: "명암 대비",
-  shade_slope: "바깥쪽으로 어두워지는 정도", redness: "붉은기", yellowness: "노란기", skin_texture: "피부 질감(거칠기)",
-  shadow_frac: "그림자 비율", highlight_frac: "하이라이트 비율", contour_edge: "윤곽선 선명도", eye_contrast: "눈 주변 대비",
-};
