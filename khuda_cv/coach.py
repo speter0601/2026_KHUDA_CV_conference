@@ -2,14 +2,13 @@
 
 흐름 (화면 안내는 demo/side_coach.py):
   0. (선택) 본인이 잘 나왔다고 고른 셀카 폴더 → 각 사진의 각도·점수 → 증거 E_selfie + 본인 습관
-  1. 정면 스캔 → 반쪽 얼굴 합성(중심선 −2, 0, +2 증강) 점수 차 → 증거 E_front
-                 + 얼굴 좌우 차이 특징(모양·외형)·개념 → "왜" 설명, 조명 좌우 지수
+  1. 정면 스캔 → 얼굴 좌우 차이 특징(모양·외형)·개념 → "왜" 설명, 조명 좌우 지수
   2. 왼뺨이 보이게 천천히 돌리기 (yaw +7~35°)  ┐ 같은 각도 구간끼리 점수 비교
-  3. 오른뺨이 보이게 천천히 돌리기 (yaw −7~−35°) ┘ → 증거 E_turn (조명 보정)
-  4. 증거를 z 값으로 바꿔 가중 합산 → 왼얼 우세 지수(0~100) → 판정 + 이유 + 추천 각도
+  3. 오른뺨이 보이게 천천히 돌리기 (yaw −7~−35°) ┘ → 증거 E_turn
+  4. 증거를 z 값으로 바꿔 가중 합산 → 점수(−100 오얼 ~ +100 왼얼) → 판정 + 추천 각도
 
 연구 결과(models/side_function.json, scripts/export_side_function.py 가 만듦)를 그대로 씀:
-  g = 각도 함수, f = 얼굴 고유 함수, γ = 조명 보정, 개념 30개.
+  f = 얼굴 고유 함수, 개념 30개 ("왜" 설명용. 판정과 52% 만 맞아서 화면에는 쓰지 않고 보고서에만 남긴다).
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .crop import align_crop
-from .face import FaceAnalyzer
+from .face import FaceAnalyzer, imread
 from .halfface import (FEATURE_KO, _half_brightness, appearance_features, composites, mask_outside_face,
                        side_features)
 from .judge import SideJudge
@@ -29,11 +28,11 @@ from .scorer import embed
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FN = ROOT / "models" / "side_function.json"
-LIGHT_GAMMA_FRONT = -0.085  # K-Face: 얼굴만 정면 합성 차 D_face ~ 조명 지수 + 사람 (docs/research_qa.md 11절)
-# 한 번 측정(세션) 안에서는 조명·표정·자세가 고정이라 프레임을 많이 모아도 줄지 않는 잡음.
-# K-Face 같은 사람·다른 조건 간 잔차 SD (D_face 0.172, D_turn 0.133) 의 절반 분산을 세션 잡음으로 가정.
-TAU = {"front": 0.172 / math.sqrt(2), "turn": 0.133 / math.sqrt(2), "selfie": 0.0}
-WEIGHTS = {"turn": 2.0, "front": 1.0, "selfie": 0.5}  # 실제로 돌린 비교가 가장 직접적, 고른 셀카는 조명·시기가 제각각이라 약하게
+# 왼얼 − 오얼 차이의 잡음(한 번 측정 안에서 줄지 않는 몫)과 개인차 SD: London 102명, 무표정과 미소로 두 번 잰 값.
+# web/coach.js 와 같은 규칙이다. 바꾸면 둘 다 바꾼다 (근거: docs/side_coach.md)
+TAU_TURN, SD_TURN = 0.114, 0.164
+WEIGHTS = {"turn": 2.0, "selfie": 0.5}  # 고른 셀카는 조명·시기가 제각각이라 약하게
+SIDE_LIGHT = 0.15  # 정면에서 빛을 준 스튜디오 사진 102명도 0.136 까지 나온다
 
 
 def phi(z: float) -> float:
@@ -42,11 +41,12 @@ def phi(z: float) -> float:
 
 # 판정 구간 (z = 근거를 합친 왼얼 쪽 증거의 세기). 가운데 0, 왼얼 +, 오얼 − 로 대칭인 점수
 #   점수 = 100·(2Φ(z) − 1)  (−100 오얼 ~ 0 ~ +100 왼얼)
-#   |z| ≥ 1.64 (|점수| ≥ 90): 왼얼사/오얼사      차이가 없는 사람이 여기 나올 확률 10% (각 방향 5%)
-#   |z| ≥ 1.0  (|점수| ≥ 68): 약한 왼얼사/오얼사   " 32% (이 구간 이상)
-#   |z| ≥ 0.5  (|점수| ≥ 38): 왼얼/오얼 쪽으로 조금 기움 (판정 아님)   " 62%
+#   |z| ≥ 1.64 (|점수| ≥ 90): 왼얼사/오얼사      Φ(z) 95% 이상. 차이가 없는 사람이 여기 나올 확률 약 4%
+#   |z| ≥ 1.0  (|점수| ≥ 68): 약한 왼얼사/오얼사   " 약 20% (이 구간 이상)
+#   |z| ≥ 0.5  (|점수| ≥ 38): 왼얼/오얼 쪽으로 조금 기움 (판정 아님)   " 약 53%
 #   그 밖: 차이 거의 없음
-BANDS = [(1.6449, "{s}사", 0.10), (1.0, "약한 {s}사", 0.317), (0.5, "{s} 쪽으로 조금 기움", 0.617)]
+# 확률은 셀카 없이 한 번 쟀을 때. 돌린 비교의 z 를 개인차로 줄이므로 정규분포 값(10·32·62%)보다 작다
+BANDS = [(1.6449, "{s}사"), (1.0, "약한 {s}사"), (0.5, "{s} 쪽으로 조금 기움")]
 
 
 def side_score(z: float) -> float:
@@ -55,7 +55,7 @@ def side_score(z: float) -> float:
 
 def verdict_of_z(z: float) -> str:
     s = "왼얼" if z > 0 else "오얼"
-    for t, fmt, _ in BANDS:
+    for t, fmt in BANDS:
         if abs(z) >= t:
             return fmt.format(s=s)
     return "차이 거의 없음"
@@ -80,7 +80,7 @@ class SideCoach:
         import torch
 
         self.sc = scorer
-        self.fn = json.load(open(fn_path))
+        self.fn = json.loads(Path(fn_path).read_text(encoding="utf-8"))
         tok = open_clip.get_tokenizer(scorer.name.split("/")[0])
         with torch.no_grad():
             T = scorer.model.encode_text(tok([c["prompt"] for c in self.fn["concepts"]]).to(scorer.device)).float().cpu().numpy()
@@ -135,9 +135,11 @@ class SideCoach:
         if self.phase == "left" and nl >= self.n_side and bins >= 2:
             self.phase = "right"
         elif self.phase == "right" and nr >= self.n_side and bins >= 2:
-            self.phase = "done"
-            self.sessions.append(self._session_evidence())
-            self.result = self.finalize()
+            s = self._session_evidence()
+            if s["ev"]:  # 왼쪽과 같은 각도의 사진이 모일 때까지 계속 모은다
+                self.phase = "done"
+                self.sessions.append(s)
+                self.result = self.finalize()
         return True
 
     def _front_frame(self, rgb, res) -> bool:
@@ -146,19 +148,11 @@ class SideCoach:
         if rc is None:
             return False
         lm = rc.landmarks_px
-        ims = []
-        for dx in (0, -2, 2):
-            l2 = lm.copy()
-            l2[:, 0] += dx
-            ll, rr = composites(crop, l2)
-            ims += [mask_outside_face(ll, l2), mask_outside_face(rr, l2)]
-        e = embed(self.sc.model, self.sc.mean, self.sc.std, self.sc.device, np.stack(ims))
-        s = e @ self.sc.coef + self.sc.intercept
-        D = float(np.mean([s[0] - s[1], s[2] - s[3], s[4] - s[5]]))
+        e = embed(self.sc.model, self.sc.mean, self.sc.std, self.sc.device,
+                  np.stack([mask_outside_face(h, lm) for h in composites(crop, lm)]))
         feats = side_features(lm, crop)
         feats.update(appearance_features(crop, lm))
-        self.front.append({"D": D, "yaw": rc.yaw, "pitch": rc.pitch, "roll": rc.roll,
-                           "light": _half_brightness(crop, lm), "dE": e[0] - e[1], "feats": feats})
+        self.front.append({"light": _half_brightness(crop, lm), "dE": e[0] - e[1], "feats": feats})
         return True
 
     # ------------------------------------------------------------------ 셀카 폴더
@@ -170,7 +164,7 @@ class SideCoach:
         for p in sorted(Path(folder).iterdir()):
             if p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".heic", ".webp"):
                 continue
-            img = cv2.imread(str(p))
+            img = imread(p)
             if img is None:
                 continue
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -201,43 +195,33 @@ class SideCoach:
             self.reset(keep_sessions=True)
 
     def _session_evidence(self) -> dict:
-        fn = self.fn
         ev = {}
         light = float(np.mean([f["light"] for f in self.front])) if self.front else 0.0
-        # 정면 반쪽 합성: 각도 함수 g 와 조명을 빼고 얼굴 고유 차이만
-        if self.front:
-            g = fn["g"]
-            adj = [f["D"] - (g["yaw"] * f["yaw"] + g["pitch"] * f["pitch"] + g["roll"] * f["roll"]) for f in self.front]
-            m = float(np.mean(adj)) - LIGHT_GAMMA_FRONT * light
-            se_f = float(np.std(adj, ddof=1)) / math.sqrt(max(len(adj) / 3, 1)) if len(adj) > 1 else 0.05
-            se = math.sqrt(se_f ** 2 + TAU["front"] ** 2)
-            ev["front"] = {"value": m, "se": se, "name": "정면 반쪽 비교"}
         jr = self.judge.result()
-        if jr.get("ready"):
+        if jr.get("n_pair", 0) >= 6:  # 한두 장으로 판정이 정해지지 않게. web/coach.js 의 MIN_ZONE 과 같은 장수
             se = abs(jr["diff"] / jr["z"]) if jr["z"] not in (0, float("inf")) else 0.03
-            v = jr["diff"] - fn["light_gamma"] * light
-            ev["turn"] = {"value": v, "se": math.sqrt(se ** 2 + TAU["turn"] ** 2), "name": "실제로 돌린 비교",
-                          "raw_diff": jr["diff"], "mean_left": jr["mean_left"], "mean_right": jr["mean_right"]}
+            ev["turn"] = {"value": jr["diff"], "se": math.hypot(se, TAU_TURN)}
         return {"ev": ev, "light": light, "curve": self.judge.curve(), "reasons": self._reasons()}
 
-    def finalize(self) -> dict:
+    def finalize(self) -> dict | None:
+        """돌린 비교가 없으면 None. '차이 거의 없음'은 재 봤더니 차이가 작다는 뜻이고, 셀카만으로는 판정하지 않는다."""
         sess = list(self.sessions)
         if self.phase != "done":  # 진행 중인 측정도 모인 만큼 포함
             sess.append(self._session_evidence())
-        ev = {}
-        for k in ("front", "turn"):
-            vs = [(s["ev"][k]["value"], s["ev"][k]["se"]) for s in sess if k in s["ev"]]
-            if vs:
-                w = np.array([1 / se ** 2 for _, se in vs])
-                v = float(np.sum(w * np.array([x for x, _ in vs])) / w.sum())
-                se = float(1 / math.sqrt(w.sum()))
-                ev[k] = {"value": v, "se": se, "z": v / se, "n_sessions": len(vs),
-                         "name": "정면 반쪽 비교" if k == "front" else "실제로 돌린 비교"}
+        vs = [(s["ev"]["turn"]["value"], s["ev"]["turn"]["se"]) for s in sess if "turn" in s["ev"]]
+        if not vs:
+            return None
+        w = np.array([1 / se ** 2 for _, se in vs])
+        v = float(np.sum(w * np.array([x for x, _ in vs])) / w.sum())
+        se = float(1 / math.sqrt(w.sum()))
+        # 개인차 분포를 함께 써서, 지수가 "진짜 차이가 왼얼 쪽일 확률"이 되게 한다
+        ev = {"turn": {"value": v, "se": se, "z": v / se * SD_TURN / math.hypot(SD_TURN, se), "n_sessions": len(vs), "name": "실제로 돌린 비교"}}
         light = float(np.mean([s["light"] for s in sess])) if sess else 0.0
         if self.selfie and "diff" in self.selfie:
+            # ±2 로 제한하면 셀카가 아무리 크게 차이 나도 판정이 한 단계까지만 바뀐다
             ev["selfie"] = {"value": self.selfie["diff"], "se": self.selfie["se"],
-                            "z": self.selfie["diff"] / self.selfie["se"], "name": "고른 셀카 비교"}
-        num = sum(WEIGHTS[k] * max(min(e["z"], 6), -6) for k, e in ev.items())
+                            "z": float(np.clip(self.selfie["diff"] / self.selfie["se"], -2, 2)), "name": "고른 셀카 비교"}
+        num = sum(WEIGHTS[k] * e["z"] for k, e in ev.items())
         den = math.sqrt(sum(WEIGHTS[k] ** 2 for k in ev)) or 1.0
         z = num / den
         index = 100 * phi(z)
@@ -257,8 +241,8 @@ class SideCoach:
             habit = "왼얼" if self.selfie["n_left"] > self.selfie["n_right"] else "오얼" if self.selfie["n_right"] > self.selfie["n_left"] else "반반"
             out["habit"] = habit
             out["habit_agree"] = (habit == "왼얼" and index > 50) or (habit == "오얼" and index < 50)
-        if abs(light) > 0.05:
-            out["warning"] = f"조명이 {'왼쪽' if light > 0 else '오른쪽'}에서 더 밝음. 보정했지만, 정면에서 빛을 받으면 더 정확"
+        if abs(light) > SIDE_LIGHT:
+            out["warning"] = f"조명이 {'왼쪽' if light > 0 else '오른쪽'}에서 더 밝음. 앞에서 빛을 받고 다시 재면 더 정확"
         return out
 
     def _reasons(self) -> list[str]:
@@ -301,3 +285,25 @@ class SideCoach:
         r["n_sessions"] = len(self.sessions)
         r["n_left"], r["n_right"] = self.judge.counts()
         return r
+
+
+if __name__ == "__main__":  # 점검: python -m khuda_cv.coach
+    from types import SimpleNamespace
+
+    c = SideCoach.__new__(SideCoach)  # 점수 모델 없이 끝나는 조건만 본다
+    c.sc, c.n_front, c.n_side = SimpleNamespace(score=lambda im: [3.0]), 8, 24
+    c.selfie = {"diff": 0.7, "se": 0.1, "n_left": 2, "n_right": 2}
+    c.reset()
+    c.phase = "left"
+    face = np.random.default_rng(0).uniform(50, 150, (468, 2))
+
+    def turn(yaws):
+        for y in yaws:
+            c.add(np.zeros((200, 200, 3), np.uint8), SimpleNamespace(yaw=y, pitch=0, landmarks_px=face))
+
+    turn(np.linspace(8, 14, 24))
+    turn([*-np.linspace(21, 34, 30), *[-12] * 5])
+    assert c.phase == "right" and c.finalize() is None, "같은 각도의 사진이 모자라면 셀카가 있어도 판정하지 않는다"
+    turn([-12])
+    assert c.phase == "done" and c.result["verdict"] == "차이 거의 없음", "셀카만으로 판정이 생기지 않는다"
+    print("통과")

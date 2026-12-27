@@ -164,7 +164,7 @@ def main():
         Path(args.out).with_suffix(".scut_heldout.csv"), index=False)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    json.dump(R, open(args.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(R, open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     h = R["stage1"]["heldout"]
     print(f"[1단계] n={len(df)}  새 인물 Spearman 전체 {h['spearman_full']:.3f} (각도만 {h['spearman_g_only']:.3f}), "
           f"얼굴 고유 f vs (D−g) {h['spearman_f_vs_D_minus_g']:.3f}, 동서양 {h['spearman_f_by_eth']}")

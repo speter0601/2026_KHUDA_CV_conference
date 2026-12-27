@@ -29,7 +29,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from khuda_cv.crop import align_crop  # noqa: E402
-from khuda_cv.face import FaceAnalyzer, left_probability, side_label  # noqa: E402
+from khuda_cv.face import FaceAnalyzer, imwrite, left_probability, side_label  # noqa: E402
 from khuda_cv.judge import SideJudge  # noqa: E402
 
 FONT_CANDIDATES = [
@@ -84,6 +84,38 @@ class TextDrawer:
             d.text((x, y - y0), text, font=self._f(size), fill=(col[2], col[1], col[0]))
         img[y0:y1] = cv2.cvtColor(np.asarray(roi), cv2.COLOR_RGB2BGR)
         return img
+
+
+def fit_image(img, w: int, h: int):
+    """비율을 유지한 채 (h, w) 안에 맞추고 남는 곳은 검게."""
+    ih, iw = img.shape[:2]
+    s = min(w / iw, h / ih)
+    nw, nh = max(int(iw * s), 1), max(int(ih * s), 1)
+    out = np.zeros((h, w, 3), np.uint8)
+    x, y = (w - nw) // 2, (h - nh) // 2
+    out[y:y + nh, x:x + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    return out
+
+
+class Window:
+    """크기를 바꿀 수 있는 창. 그림은 창에 맞춰 줄이고 늘리며, X 로 닫으면 closed() 가 True."""
+
+    def __init__(self, name: str, shape):
+        h, w = shape[:2]
+        s = min(1.0, 1280 / w)
+        cv2.namedWindow(name, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(name, int(w * s), int(h * s))
+        self.name, self._seen = name, False
+
+    def show(self, img):
+        _, _, w, h = cv2.getWindowImageRect(self.name)
+        cv2.imshow(self.name, fit_image(img, w, h) if w > 0 and h > 0 else img)
+
+    def closed(self) -> bool:
+        """waitKey 뒤에 부름. 닫힌 창에 다시 imshow 하면 창이 새로 생기므로 반드시 확인."""
+        visible = cv2.getWindowProperty(self.name, cv2.WND_PROP_VISIBLE) >= 1
+        self._seen |= visible
+        return self._seen and not visible  # 이 값을 지원하지 않는 환경에서는 항상 False
 
 
 class EMA:
@@ -143,6 +175,11 @@ def open_camera(index: int, width: int, strict: bool = False):
                 if ok and frame is not None and frame.size:
                     bright = float(frame[::8, ::8].mean())
                     if bright > 8:  # 거의 검은 화면이면 실패로 봄
+                        until = time.time() + 1  # 켠 직후 1초는 노출이 안 맞아 아주 어둡다
+                        while time.time() < until:
+                            ok, warm = cap.read()
+                            if ok:
+                                frame, bright = warm, float(warm[::8, ::8].mean())
                         print(f"[camera] {idx}번 카메라 사용 ({frame.shape[1]}x{frame.shape[0]}, 밝기 {bright:.0f})")
                         return cap
                 time.sleep(0.1)
@@ -247,16 +284,19 @@ def choose_camera(width: int, pick: bool = False):
         cv2.putText(t, label, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 255), 2, cv2.LINE_AA)
         tiles.append(t)
     win = "Choose camera: press 1-%d" % len(found)
-    cv2.imshow(win, np.hstack(tiles))
+    grid = np.hstack(tiles)
+    window = Window(win, grid.shape)
+    window.show(grid)
     print(f"[camera] 창에서 노트북 카메라 화면의 숫자 키(1~{len(found)})를 누르세요")
-    choice = found[0][0]
     while True:
-        key = cv2.waitKey(0) & 0xFF
+        key = cv2.waitKey(50) & 0xFF
         if ord("1") <= key < ord("1") + len(found):
             choice = found[key - ord("1")][0]
             break
-        if key in (27, ord("q")):
-            break
+        if key in (27, ord("q")) or window.closed():
+            cv2.destroyAllWindows()
+            raise SystemExit(0)
+        window.show(grid)
     cv2.destroyWindow(win)
     return choice
 
@@ -302,7 +342,7 @@ def main():
     t0 = time.monotonic()
     last_ts = -1
     fps, t_prev = 0.0, time.monotonic()
-    win = "KHUDA - left/right face (q: quit)"
+    win, window = "KHUDA - left/right face (q: quit)", None
 
     with FaceAnalyzer(video=True) as fa:
         while True:
@@ -386,10 +426,11 @@ def main():
             t_prev = now
             texts.append((f"{fps:4.1f} fps  ·  r 초기화  ·  m 거울  ·  space 저장  ·  q 종료", (20, h - 34), 18, (200, 200, 200)))
             view = td.put(view, texts)
-            cv2.imshow(win, view)
+            window = window or Window(win, view.shape)
+            window.show(view)
 
             key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), 27):
+            if key in (ord("q"), 27) or window.closed():
                 break
             if key == ord("r"):
                 judge.reset()
@@ -399,11 +440,11 @@ def main():
             if key == ord(" ") and r is not None:
                 cap_dir.mkdir(parents=True, exist_ok=True)
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-                cv2.imwrite(str(cap_dir / f"{stamp}.jpg"), frame)  # 원본(반전 안 함)
+                imwrite(cap_dir / f"{stamp}.jpg", frame)  # 원본(반전 안 함)
                 csv_path = cap_dir / "captures.csv"
                 row = {"file": f"{stamp}.jpg", **r.features, "side": r.side, "score": cur_score}
                 new = not csv_path.exists()
-                with open(csv_path, "a", newline="") as fp:
+                with open(csv_path, "a", newline="", encoding="utf-8") as fp:
                     wr = csv.DictWriter(fp, fieldnames=list(row))
                     if new:
                         wr.writeheader()

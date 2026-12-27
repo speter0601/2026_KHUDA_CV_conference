@@ -149,7 +149,7 @@ def main():
         k.to_csv(Path(args.out).with_suffix(".kface.csv"), index=False)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    json.dump(R, open(args.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(R, open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     c = R["model"]["coef"]
     print(f"n = {R['n']} (|yaw| ≤ {args.max_yaw}°)")
     print("D_half:", {k_: round(v, 4) for k_, v in R["D_half"].items()})

@@ -1,13 +1,17 @@
-"""얼굴 데이터셋 다운로드.
+"""얼굴 데이터셋 다운로드. 다시 배포할 수 없는 자료가 있어 각자 원래 출처에서 받는다.
 
 사용법:
-    pip install gdown huggingface_hub
-    python scripts/download_datasets.py scut          # SCUT-FBP5500
-    python scripts/download_datasets.py mebeauty      # MEBeauty (HF 약관 동의 + huggingface-cli login 필요)
-    python scripts/download_datasets.py biwi          # BIWI Kinect Head Pose (약 6GB)
-    python scripts/download_datasets.py all
+    pip install -r requirements.txt
+    python scripts/download_datasets.py all           # 아래 순서로 모두. 하나가 막혀도 나머지는 받는다
+    python scripts/download_datasets.py london        # Face Research Lab London Set (정면·좌우 3/4, 약 181MB)
+    python scripts/download_datasets.py scut          # SCUT-FBP5500 (약 180MB)
+    python scripts/download_datasets.py biwi          # BIWI Kinect Head Pose (약 6GB, 풀면 12GB)
+    python scripts/download_datasets.py mebeauty      # MEBeauty (HF 약관 동의 + hf auth login 필요)
 """
 import argparse
+import hashlib
+import json
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -54,11 +58,44 @@ def biwi():
     print("BIWI ->", out / "data", "(24명, 15,678 프레임, *_rgb.png + *_pose.txt)")
 
 
-JOBS = {"scut": scut, "mebeauty": mebeauty, "biwi": biwi}
+def london():
+    # 출처: https://doi.org/10.6084/m9.figshare.5047666 (CC BY 4.0, DeBruine & Jones 2017). 옆모습(profile)은 판정 각도 밖이라 제외
+    out = ROOT / "validation" / "london"
+    out.mkdir(parents=True, exist_ok=True)
+    files = json.load(urllib.request.urlopen("https://api.figshare.com/v2/articles/5047666"))["files"]
+    for f in files:
+        if "profile" in f["name"]:
+            continue
+        p = out / f["name"]
+        if not p.exists() or hashlib.md5(p.read_bytes()).hexdigest() != f["computed_md5"]:
+            urllib.request.urlretrieve(f["download_url"], p)
+        if hashlib.md5(p.read_bytes()).hexdigest() != f["computed_md5"]:
+            raise OSError(f"{p.name} 내려받기 실패 (md5 다름)")
+        if p.suffix == ".zip":
+            with zipfile.ZipFile(p) as z:
+                z.extractall(out)
+    print("London Set ->", out)
+
+
+JOBS = {"london": london, "scut": scut, "biwi": biwi, "mebeauty": mebeauty}
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("name", choices=[*JOBS, "all"])
     a = p.parse_args()
+    if a.name == "all" and "OneDrive" in str(ROOT):
+        raise SystemExit("이 폴더는 OneDrive 안에 있어 데이터 12GB가 클라우드로 올라갑니다. 폴더를 C:\\khuda 같은 곳으로 옮긴 뒤 다시 실행하세요.")
+    failed = []
     for name in JOBS if a.name == "all" else [a.name]:
-        JOBS[name]()
+        print(f"\n== {name}", flush=True)
+        try:
+            JOBS[name]()
+        except Exception as e:  # 하나가 막혀도 나머지는 받는다
+            print(f"{name} 받지 못함: {type(e).__name__} {str(e)[:200]}")
+            failed.append(name)
+    if "mebeauty" in failed:
+        print("\nMEBeauty 는 점수 모델을 다시 학습할 때만 필요합니다. https://huggingface.co/datasets/dr-irina-lebedeva/MEBeauty"
+              " 에서 약관에 동의하고 `.venv\\Scripts\\hf auth login` (맥은 `.venv/bin/hf auth login`) 으로 로그인한 뒤 다시 실행하세요.")
+    if failed:
+        raise SystemExit(f"\n못 받은 것: {', '.join(failed)}  (다시 실행하면 이미 받은 파일은 건너뜁니다)")
+    print("\n모두 받았습니다.")
