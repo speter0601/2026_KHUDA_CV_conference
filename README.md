@@ -27,6 +27,7 @@ for khuda_cv conference datasets, and for developers
 | `demo/live_side.py` | 실시간 웹캠 왼얼사/오얼사 판정 데모 |
 | `demo/side_coach.py` | **판정 프로그램**: 정면 스캔 → 양쪽 돌리기 (+ 고른 셀카) → "당신은 왼얼사입니다" (`docs/side_coach.md`) |
 | `demo/fix_light.py`, `khuda_cv/lighting.py` | 셀카 조명 진단 → 라이트룸 프리셋(.xmp) (`docs/lighting.md`) |
+| `scripts/angle_dataset/` | 영상에서 같은 사람의 왼얼·오얼 쌍 만들기 → 사람 라벨 → 학습·비교 (`docs/angle_dataset.md`) |
 | `scripts/exp_light_correction.py` | 옆빛이 점수·왼오 차이에 주는 영향과 보정 효과 실험 |
 | `scripts/eval_pose_biwi.py` | BIWI 정답으로 yaw/pitch/roll·좌우 판별 검증 |
 | `scripts/extract_features.py` | 이미지 폴더 → 얼굴 특징 CSV |

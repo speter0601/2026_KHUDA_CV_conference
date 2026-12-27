@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>어느 쪽이 더 잘 나왔나요?</title>
+<!-- 화면 구성은 팀원(pjs089300-ops)의 scripts/vote.html 을 따랐다 -->
+<style>
+:root{color-scheme:light;--ink:#17191e;--soft:#565c67;--line:#dfe2e7;--go:#2f66e6}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all}
+main{width:min(820px,100%);margin:0 auto;padding:20px 16px}
+h1{font-size:clamp(22px,5vw,32px);line-height:1.25;margin:12px 0 14px}
+p{margin:0 0 12px;max-width:42em}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.pair button{padding:0;border:0;border-radius:16px;background:none;outline:4px solid transparent;cursor:pointer;touch-action:manipulation}
+.pair button.on{outline-color:var(--ink)}
+.pair img{display:block;width:100%;aspect-ratio:368/432;object-fit:cover;border-radius:12px;background:#eef0f3}
+.pair img.m{transform:scaleX(-1)}
+@media(hover:hover){.pair button:hover:not(.on){outline-color:var(--line)}}
+.go,.sub{font:inherit;font-weight:700;min-height:48px;padding:10px 22px;border:0;border-radius:12px;background:var(--go);color:#fff;cursor:pointer}
+.sub{background:#eef0f3;color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--go)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+textarea{width:100%;height:8em;margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:12px;font:14px/1.4 ui-monospace,Consolas,monospace;background:#f6f7f9}
+small{color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+  <section id="intro">
+    <h1>어느 쪽이 더 잘 나왔나요?</h1>
+    <p>같은 사람의 사진이 두 장씩 나와요. 더 잘 나왔다고 느끼는 쪽을 누르면 다음으로 넘어가요. 정답은 없으니 첫 느낌대로 골라 주세요. 배경이나 옷은 빼고 얼굴만 봐 주세요.</p>
+    <p>60쌍이고 5분쯤 걸려요. 비슷해서 고르기 어려워도 조금이라도 나은 쪽을 골라 주세요. 키보드 ← → 로도 고를 수 있어요.</p>
+    <button class="go" id="start">시작하기</button>
+    <p style="margin-top:20px"><small>연구용으로 받은 사진이라 이 파일을 인터넷에 올리거나 화면을 캡처해 퍼뜨리지 말아 주세요.</small></p>
+  </section>
+  <section id="trial" hidden>
+    <div id="bar"><i></i></div>
+    <h1>더 잘 나온 쪽을 눌러 주세요</h1>
+    <div class="pair" id="pair"><button aria-label="왼쪽 사진"><img alt=""></button><button aria-label="오른쪽 사진"><img alt=""></button></div>
+    <div class="row"><button class="sub" id="back">이전</button><span id="count" role="status"></span></div>
+  </section>
+  <section id="end" hidden>
+    <h1>고마워요! 아래 코드를 보내 주세요</h1>
+    <p>코드에는 고른 답과 걸린 시간만 들어 있어요. 한 번 더 하면 다른 쌍이 나와서 라벨이 더 모여요.</p>
+    <textarea id="code" readonly aria-label="결과 코드"></textarea>
+    <div class="row"><button class="go" id="copy">코드 복사</button><button class="sub" id="again">한 번 더 / 다른 사람이 하기</button><span id="copied" role="status"></span></div>
+  </section>
+</main>
+<script>
+{
+  // IMGS[쌍] = [왼뺨 사진, 오른뺨 사진]. 답 한 글자: 1 왼뺨을 고름, 2 왼뺨이 왼쪽 자리, 4 다시 나온 문항. 읽는 쪽은 label.py
+  const SET = "%SET%", IMGS = "%IMGS%", N = Math.min(56, IMGS.length), AGAIN = 4, KEY = `khuda-label-${SET}`;
+  const $ = (id) => document.getElementById(id), coin = () => +(Math.random() < 0.5);
+  let st = { done: [], seen: {} }, shown = 0, busy = true;
+  try { st = JSON.parse(localStorage.getItem(KEY)) ?? st; } catch { /* 저장이 막혀 있어도 된다 */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* 위와 같음 */ } };
+  const show = (id) => { for (const s of ["intro", "trial", "end"]) $(s).hidden = s !== id; };
+
+  function begin() {
+    // 이 기기에서 덜 나온 쌍부터 무작위로
+    const order = IMGS.map((_, i) => [(st.seen[i] || 0) + Math.random(), i]).sort((a, b) => a[0] - b[0]).slice(0, N).map((x) => x[1]);
+    st.t = order.map((i) => ({ i, f: coin(), p: coin(), r: 0 }));
+    for (let k = 0; k < AGAIN; k++) { // 앞쪽 문항을 뒤에서 자리를 바꿔 다시
+      const o = st.t[k * 3];
+      st.t.splice(st.t.length - k * 4, 0, { i: o.i, f: o.f, p: 1 - o.p, r: 1 });
+    }
+    st.pick = []; st.ms = 0; keep(); render();
+  }
+  function render() {
+    const k = st.pick.length;
+    if (k === st.t.length) return finish();
+    show("trial");
+    const t = st.t[k], sides = t.p ? [0, 1] : [1, 0];
+    $("bar").firstChild.style.width = `${(100 * k) / st.t.length}%`;
+    $("count").textContent = `${k + 1} / ${st.t.length}`;
+    $("back").disabled = !k;
+    [...$("pair").children].forEach((b, j) => {
+      b.className = ""; b.firstChild.src = `data:image/jpeg;base64,${IMGS[t.i][sides[j]]}`;
+      b.firstChild.className = sides[j] === t.f ? "" : "m"; // 두 장이 같은 방향을 보게 한쪽만 뒤집는다
+    });
+    shown = performance.now(); busy = false;
+  }
+  function choose(j) {
+    if (busy || performance.now() - shown < 300) return;
+    busy = true;
+    $("pair").children[j].className = "on";
+    st.ms += Math.min(performance.now() - shown, 30000);
+    const t = st.t[st.pick.length];
+    setTimeout(() => { st.pick.push(+((t.p ? j : 1 - j) === 0)); keep(); render(); }, 150);
+  }
+  function finish() {
+    if (st.t) {
+      const body = `${SET}-${st.t.map((t, k) => t.i.toString(36).padStart(2, "0") + (st.pick[k] | (t.p << 1) | (t.r << 2))).join("")}-${Math.round(st.ms / 1000)}`;
+      st.done.push(`KL-${body}-${[...body].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7)}`);
+      for (const t of st.t) st.seen[t.i] = (st.seen[t.i] || 0) + 1;
+      delete st.t; delete st.pick; keep();
+    }
+    $("code").value = st.done.join("\n"); $("copied").textContent = ""; show("end");
+  }
+  $("start").onclick = $("again").onclick = begin;
+  [...$("pair").children].forEach((b, j) => { b.onclick = () => choose(j); });
+  $("back").onclick = () => { if (!busy) { st.pick.pop(); keep(); render(); } };
+  addEventListener("keydown", (e) => { if (!$("trial").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) choose(+(e.key === "ArrowRight")); });
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("code").value); } catch { $("code").select(); document.execCommand("copy"); }
+    $("copied").textContent = "복사했어요";
+  };
+  if (st.t) render(); else if (st.done.length) finish();
+}
+</script>
+</body>
+</html>
