@@ -22,6 +22,8 @@ for khuda_cv conference datasets, and for developers
 | `khuda_cv/kface.py` | K-Face 파일 이름 읽기 (사람·착용·조명·표정·카메라). 샘플은 1명 × 착용 6조건 |
 | `scripts/run_kface_full.py` | **K-Face 전체 데이터 한 줄 분석** (RQ1·V5·RQ2, 함수 검증, 반쪽 비교) |
 | `scripts/halfonly_compare.py`, `retrain_half_heads.py` | 데이터 증강 비교: 반쪽만 vs 반쪽 합성 (재학습 포함) |
+| `ios/` | 아이폰 앱: 판정부터 추천 각도 촬영까지 (`ios/README.md`) |
+| `scripts/export_ios.py` | 아이폰 앱용 모델·파라미터 내보내기 |
 | `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |
 | `docs/capture_protocol.md` | 팀 캡처·설문 절차 (V2, V3(c), V5, RQ4) |
 
