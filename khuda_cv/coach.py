@@ -40,17 +40,37 @@ def phi(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
-def verdict_of(index: float) -> str:
-    """왼얼 우세 지수 = 100·Φ(z). 95 이상(z ≥ 1.64, 한쪽 검정 5%)이면 확정, 84 이상(z ≥ 1)이면 '약한'."""
-    if index >= 95:
-        return "왼얼사"
-    if index <= 5:
-        return "오얼사"
-    if index >= 84:
-        return "약한 왼얼사"
-    if index <= 16:
-        return "약한 오얼사"
+# 판정 구간 (z = 근거를 합친 왼얼 쪽 증거의 세기). 가운데 0, 왼얼 +, 오얼 − 로 대칭인 점수
+#   점수 = 100·(2Φ(z) − 1)  (−100 오얼 ~ 0 ~ +100 왼얼)
+#   |z| ≥ 1.64 (|점수| ≥ 90): 왼얼사/오얼사      차이가 없는 사람이 여기 나올 확률 10% (각 방향 5%)
+#   |z| ≥ 1.0  (|점수| ≥ 68): 약한 왼얼사/오얼사   " 32% (이 구간 이상)
+#   |z| ≥ 0.5  (|점수| ≥ 38): 왼얼/오얼 쪽으로 조금 기움 (판정 아님)   " 62%
+#   그 밖: 차이 거의 없음
+BANDS = [(1.6449, "{s}사", 0.10), (1.0, "약한 {s}사", 0.317), (0.5, "{s} 쪽으로 조금 기움", 0.617)]
+
+
+def side_score(z: float) -> float:
+    return 100 * (2 * phi(z) - 1)
+
+
+def verdict_of_z(z: float) -> str:
+    s = "왼얼" if z > 0 else "오얼"
+    for t, fmt, _ in BANDS:
+        if abs(z) >= t:
+            return fmt.format(s=s)
     return "차이 거의 없음"
+
+
+def certainty_of_z(z: float) -> str:
+    a = abs(z)
+    return "높음" if a >= 1.6449 else "보통" if a >= 1.0 else "낮음" if a >= 0.5 else "거의 없음"
+
+
+def verdict_of(index: float) -> str:
+    """(옛 방식 호환) 왼얼 우세 지수 0~100 → 판정."""
+    p = min(max(index / 100, 1e-9), 1 - 1e-9)
+    from statistics import NormalDist
+    return verdict_of_z(NormalDist().inv_cdf(p))
 
 
 class SideCoach:
@@ -221,8 +241,17 @@ class SideCoach:
         den = math.sqrt(sum(WEIGHTS[k] ** 2 for k in ev)) or 1.0
         z = num / den
         index = 100 * phi(z)
-        out = {"index_left": index, "z": z, "verdict": verdict_of(index), "evidence": ev,
-               "light_LR": light, "reasons": sess[-1]["reasons"] if sess else [], "best_angle": self._best_angle(index),
+        # 차이 크기 (점수 단위, 1~5점 척도): 근거 값의 가중 평균
+        wts = {k: WEIGHTS[k] / e["se"] ** 2 for k, e in ev.items()}
+        size = float(sum(wts[k] * e["value"] for k, e in ev.items()) / sum(wts.values())) if ev else 0.0
+        verdict = verdict_of_z(z)
+        reasons = sess[-1]["reasons"] if sess else []
+        if abs(z) >= 0.5:  # 정면 사진 이유 중 결과와 같은 방향만 (반대 방향 이유는 헷갈리므로 뺌)
+            want = "왼쪽" if z > 0 else "오른쪽"
+            reasons = [t for t in reasons if t.startswith(want)]
+        out = {"index_left": index, "z": z, "score": side_score(z), "verdict": verdict, "certainty": certainty_of_z(z),
+               "size": size, "evidence": ev,
+               "light_LR": light, "reasons": reasons, "best_angle": self._best_angle(index),
                "selfie": {k: v for k, v in (self.selfie or {}).items() if k != "photos"}}
         if self.selfie and self.selfie["n_left"] + self.selfie["n_right"] > 0:
             habit = "왼얼" if self.selfie["n_left"] > self.selfie["n_right"] else "오얼" if self.selfie["n_right"] > self.selfie["n_left"] else "반반"

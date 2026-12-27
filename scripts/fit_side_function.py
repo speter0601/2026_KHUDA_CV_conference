@@ -33,6 +33,7 @@ def zfit(df, cols):
 
 
 def main():
+    from khuda_cv.kface import add_unit
     import pandas as pd
     import statsmodels.formula.api as smf
     from scipy.stats import binomtest, pearsonr, spearmanr, wilcoxon
@@ -117,7 +118,7 @@ def main():
 
     # ---- K-Face 검증
     if args.kface:
-        k = pd.read_csv(args.kface).dropna(subset=FEATURES + ["D_turn", "light_LR"])
+        k = add_unit(pd.read_csv(args.kface, dtype={"person": str})).dropna(subset=FEATURES + ["D_turn", "light_LR"])
         k = k[k.face_brightness >= args.min_brightness]
         Zk = (k[FEATURES] - mu) / sd
         Zk.columns = [f"z_{c}" for c in FEATURES]
@@ -133,16 +134,16 @@ def main():
             kv[f"r_{a}_{b}"] = [float(r), float(p)]
         # 조명·사람 통제 후에도 예측하나 (사람 안에서 조명·표정이 바뀔 때)
         for v in ["D_half", "f_geo"]:
-            mm = smf.ols(f"D_turn ~ {v} + light_LR + C(person)", k).fit()
+            mm = smf.ols(f"D_turn ~ {v} + light_LR + C(unit)", k).fit()
             kv[f"D_turn_on_{v}_ctrl_light_person"] = [float(mm.params[v]), float(mm.pvalues[v])]
-        kv["within_person_r"] = {p_: float(np.corrcoef(g.D_half, g.D_turn)[0, 1]) for p_, g in k.groupby("person")}
-        pm = k.groupby("person")[["D_half", "f_geo", "D_turn", "light_LR"]].mean()
+        kv["within_person_r"] = {p_: float(np.corrcoef(g.D_half, g.D_turn)[0, 1]) for p_, g in k.groupby("unit")}
+        pm = k.groupby("unit")[["D_half", "f_geo", "D_turn", "light_LR"]].mean()
         kv["per_person"] = pm.round(4).to_dict(orient="index")
         # 긴 형식: 각도 12°, 26° → 모양 효과가 각도와 함께 커지나 (비대칭 × yaw)
         L = pd.concat([k.assign(absyaw=12, D=k.D_12), k.assign(absyaw=26, D=k.D_26)]).dropna(subset=["D"])
         L["yaw_s"] = L.absyaw / 26
         for v in ["D_half", "f_geo"]:
-            mx = smf.mixedlm(f"D ~ {v} * yaw_s + light_LR", L, groups=L.person).fit()
+            mx = smf.mixedlm(f"D ~ {v} * yaw_s + light_LR", L, groups=L.unit).fit()
             kv[f"mixed_{v}"] = {c_: [float(mx.params[c_]), float(mx.pvalues[c_])] for c_ in [v, "yaw_s", f"{v}:yaw_s", "light_LR"]}
         R["kface"] = kv
         k.to_csv(Path(args.out).with_suffix(".kface.csv"), index=False)
