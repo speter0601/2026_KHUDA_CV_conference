@@ -142,7 +142,7 @@ def main():
     R["group_drop_y0"] = {g: full_r2 - cv([c for c in sets["F 전체 (D + 개념)"] if c not in cols_], df.y0.values)[0]
                           for g, cols_ in groups.items()}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    json.dump(R, open(args.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(R, open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"n = {R['n']}, 신뢰도 1회 {r1:.2f} → 3회 평균 {R['reliability']['avg3_spearman_brown']:.2f}")
     for t, v in R["ladder"].items():
         print(t)

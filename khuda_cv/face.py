@@ -51,8 +51,27 @@ def ensure_model(path: Path | str = DEFAULT_MODEL) -> Path:
     return path
 
 
+def imread(path):
+    """cv2.imread 는 윈도우에서 한글 경로를 못 읽어서 바이트로 읽어 디코딩. 실패하면 None."""
+    import cv2
+
+    buf = np.fromfile(path, dtype=np.uint8)
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR) if buf.size else None
+
+
+def imwrite(path, img) -> None:
+    """cv2.imwrite 는 윈도우 한글 경로에서 조용히 실패해서 인코딩한 바이트를 직접 씀."""
+    import cv2
+
+    path = Path(path)
+    ok, buf = cv2.imencode(path.suffix, img)
+    if not ok:
+        raise OSError(f"이미지 인코딩 실패: {path}")
+    path.write_bytes(buf.tobytes())
+
+
 def _load_canonical():
-    d = json.loads(_ASSET.read_text())
+    d = json.loads(_ASSET.read_text(encoding="utf-8"))
     return np.asarray(d["vertices"], dtype=np.float64), np.asarray(d["mirror"], dtype=np.int64)
 
 
@@ -152,7 +171,7 @@ class FaceAnalyzer:
         self.video = video
         self.mirrored = mirrored
         opts = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(ensure_model(model_path or DEFAULT_MODEL))),
+            base_options=BaseOptions(model_asset_buffer=ensure_model(model_path or DEFAULT_MODEL).read_bytes()),
             running_mode=vision.RunningMode.VIDEO if video else vision.RunningMode.IMAGE,
             num_faces=num_faces,
             output_facial_transformation_matrixes=True,

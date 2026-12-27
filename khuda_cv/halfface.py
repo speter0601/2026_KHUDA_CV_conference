@@ -154,6 +154,42 @@ def region_masks(shape, lm):
     return {"eyes_brows": eyes, "nose": nose, "mouth": mouth, "skin_contour": skin, "hair_background": ~oval}
 
 
+TURNED = ["eyes_brows", "nose", "mouth", "skin_contour"]
+
+
+def turned_swaps(left, lm_l, right, lm_r):
+    """왼얼 크롭과 오얼 크롭에서 부위를 하나씩 맞바꾼 이미지들 (웹 face.js turnedSwaps 와 같은 계산).
+
+    오얼은 좌우로 뒤집어 같은 쪽을 보게 하므로 점수 모델의 좌우 편향이 끼지 않는다.
+    반환: [왼얼, 뒤집은 오얼, (오얼 + 왼얼 부위, 왼얼 + 오얼 부위) x TURNED]
+    """
+    from .face import MIRROR
+
+    w = right.shape[1]
+    flipped, lm_f = right[:, ::-1].copy(), lm_r[:468, :2][MIRROR].astype(np.float64)
+    lm_f[:, 0] = w - 1 - lm_f[:, 0]
+    sides = [(left, lm_l[:468, :2].astype(np.float64)), (flipped, lm_f)]
+
+    def paste(src, dst, polys, holes):
+        (a, pa), (b, pb) = src, dst
+        ids = sorted({i for q in polys for i in q})
+        M = np.linalg.lstsq(np.c_[pa[ids], np.ones(len(ids))], pb[ids], rcond=None)[0].T
+        m = poly_mask(b.shape, pb, polys, 3 if holes is None else 0)
+        if holes:
+            m &= ~poly_mask(b.shape, pb, holes)
+        return np.where(m[..., None], cv2.warpAffine(a, M, (w, b.shape[0]), borderMode=cv2.BORDER_REPLICATE), b)
+
+    out = [left, flipped]
+    for polys, holes in ((EYES, None), (NOSE, None), (MOUTH, None), ([FACE_OVAL], EYES + NOSE + MOUTH)):
+        out += [paste(sides[0], sides[1], polys, holes), paste(sides[1], sides[0], polys, holes)]
+    return out
+
+
+def swap_contrib(s):
+    """turned_swaps 점수 → 부위별 왼얼 우세 (+ = 왼얼). s: (..., 10)"""
+    return {k: ((s[..., 2 + 2 * i] - s[..., 1]) + (s[..., 0] - s[..., 3 + 2 * i])) / 2 for i, k in enumerate(TURNED)}
+
+
 
 APPEARANCE = ["L_mean", "L_std", "shade_slope", "redness", "yellowness", "skin_texture",
               "shadow_frac", "highlight_frac", "contour_edge", "eye_contrast"]

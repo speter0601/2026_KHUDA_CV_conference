@@ -33,8 +33,8 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "models" / "side_function.json"))
     args = ap.parse_args()
 
-    T2 = json.load(open(args.two_stage))
-    IM = json.load(open(args.improve))
+    T2 = json.load(open(args.two_stage, encoding="utf-8"))
+    IM = json.load(open(args.improve, encoding="utf-8"))
     s1 = T2["stage1"]
     sc = BeautyScorer()
     tok = open_clip.get_tokenizer(sc.name.split("/")[0])
@@ -56,7 +56,7 @@ def main():
                        "heldout_r2_concepts": IM["ladder"]["y0"]["F 전체 (D + 개념)"]["r2"]},
     }
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    json.dump(out, open(args.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(out, open(args.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"저장 {args.out}")
 
 

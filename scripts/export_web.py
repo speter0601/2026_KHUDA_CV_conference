@@ -1,11 +1,11 @@
 """판정 프로그램의 웹 버전(web/)이 쓰는 모델 파일 만들기.
 
     pip install torch open_clip_torch onnx onnxruntime onnxscript
-    python scripts/export_web.py        # models/scorer.npz, models/side_function.json 필요
+    python scripts/export_web.py        # models/scorer.npz 필요
 
 만드는 것 (web/model/):
   clip_graph.onnx + clip_weights.json + clip_weights_*.bin  CLIP ViT-B/16 이미지 인코더 (64개 묶음별 int8, 약 92MB)
-  side_data.json  점수 헤드, 얼굴 고유 함수 f, 각도 함수 g, 개념 문장 임베딩, 표준 얼굴, 자가 점검용 정답
+  side_data.json  점수 헤드, 표준 얼굴, 자가 점검용 정답
 
 주의: side_data.json 은 SCUT-FBP5500·MEBeauty 로 학습한 회귀 계수다 (사진·평점 원본은 없음).
 """
@@ -39,14 +39,10 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     head = np.load(ROOT / "models" / "scorer.npz")
-    fn = json.load(open(ROOT / "models" / "side_function.json"))
-    canon = json.load(open(ROOT / "khuda_cv" / "assets" / "canonical_face.json"))
+    canon = json.load(open(ROOT / "khuda_cv" / "assets" / "canonical_face.json", encoding="utf-8"))
     arch, tag = str(head["arch"]), str(head["tag"])
     model, _, _ = open_clip.create_model_and_transforms(arch, pretrained=tag)
     model.eval()
-    with torch.no_grad():
-        T = model.encode_text(open_clip.get_tokenizer(arch)([c["prompt"] for c in fn["concepts"]])).float().numpy()
-    T /= np.linalg.norm(T, axis=1, keepdims=True)
 
     with tempfile.TemporaryDirectory() as td:
         raw, basic, quant = (f"{td}/{n}.onnx" for n in ("raw", "basic", "quant"))
@@ -108,10 +104,8 @@ def main():
     r = lambda a: [round(float(v), 7) for v in np.ravel(a)]  # noqa: E731
     json.dump({
         "scorer": f"{arch}/{tag}", "head": {"coef": r(head["coef"]), "intercept": float(head["intercept"])},
-        "f": fn["f"], "g": fn["g"], "light_gamma": fn["light_gamma"],
-        "concepts": [{k: c[k] for k in ("ko", "mean", "sd", "rho")} | {"text": r(T[i])} for i, c in enumerate(fn["concepts"])],
         "canonical": canon, "check": r(check),
-    }, open(OUT / "side_data.json", "w"), ensure_ascii=False)
+    }, open(OUT / "side_data.json", "w", encoding="utf-8"), ensure_ascii=False)
     print(f"저장 {OUT}  가중치 {len(buf) / 1e6:.0f}MB")
 
 

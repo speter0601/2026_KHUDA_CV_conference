@@ -69,8 +69,9 @@ export function testImage() {
 }
 
 async function init({ threads, check, forceCpu }) {
+  const gpu = !forceCpu && self.navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null);
   ort.env.wasm.wasmPaths = new URL("lib/", self.location.href).href;
-  ort.env.wasm.numThreads = threads;
+  ort.env.wasm.numThreads = gpu ? 1 : threads; // 그래픽 장치로 계산할 때 여러 코어는 더 느리고, 멈추는 브라우저도 있다
   ort.env.logLevel = "error";
   const [graph, weights] = await Promise.all([
     fetch("model/clip_graph.onnx").then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)), loadWeights()]);
@@ -82,7 +83,7 @@ async function init({ threads, check, forceCpu }) {
     return dot > 0.999;
   };
   let backend = "cpu";
-  if (!forceCpu && self.navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)) {
+  if (gpu) {
     try {
       session = await create("webgpu", graph, weights);
       if (await works()) backend = "webgpu";
@@ -93,7 +94,7 @@ async function init({ threads, check, forceCpu }) {
     session = await create("wasm", graph, weights);
     if (!(await works())) throw new Error("이 브라우저에서 점수 모델이 올바르게 계산되지 않음");
   }
-  postMessage({ type: "ready", backend, threads });
+  postMessage({ type: "ready", backend, threads: ort.env.wasm.numThreads });
 }
 
 let chain = Promise.resolve(); // 한 번에 하나씩 계산
