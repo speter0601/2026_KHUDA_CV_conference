@@ -189,12 +189,9 @@ public enum HalfFace {
         return l.merging(r) { $0 - $1 }
     }
 
-    /// 정면 사진 한 장의 합성 6장: 중심선 0, −2, +2 px 마다 (LL, RR), 얼굴 밖은 회색.
+    /// 정면 사진의 왼쪽 합성과 오른쪽 합성, 얼굴 밖은 회색 (이유 설명용).
     public static func frontComposites(_ crop: RGBImage, landmarks: [Vec3]) -> [RGBImage] {
-        [0.0, -2, 2].flatMap { dx -> [RGBImage] in
-            let lm = landmarks.map { Vec3($0.x + dx, $0.y, $0.z) }
-            let (ll, rr) = composites(crop, landmarks: lm)
-            return [maskOutsideFace(ll, landmarks: lm), maskOutsideFace(rr, landmarks: lm)]
-        }
+        let (ll, rr) = composites(crop, landmarks: landmarks)
+        return [ll, rr].map { maskOutsideFace($0, landmarks: landmarks) }
     }
 }

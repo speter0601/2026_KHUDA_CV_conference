@@ -18,7 +18,7 @@ final class Analyzer: @unchecked Sendable {
     private let params: CoachParams
     private let faces: FaceDetector
     private let encoder: ScoreEncoder
-    private var lastFront = 0
+    private var lastFront = 0, lastTurn = 0
     private var _depth = [DepthAsymmetry]()
     private var generation = 0
     private var sideConflicts = 0
@@ -70,6 +70,9 @@ final class Analyzer: @unchecked Sendable {
                 if let d { _depth.append(d) }
             }
         } else {
+            // 웹과 같은 간격. 너무 촘촘하면 거의 같은 사진만 모여 흔들림을 작게 본다
+            guard frame.milliseconds - lastTurn >= 120 else { return out }
+            lastTurn = frame.milliseconds
             let s = try score(frame.image, face)
             lock.withLock { if gen == generation { _coach.add(turn: face.pose, score: s) } }
         }
@@ -100,8 +103,7 @@ final class Analyzer: @unchecked Sendable {
         let e = try encoder.embed(HalfFace.frontComposites(crop, landmarks: c.landmarks))
         let f = HalfFace.sideFeatures(landmarks: c.landmarks, crop: crop)
             .merging(HalfFace.appearanceFeatures(crop, landmarks: c.landmarks)) { a, _ in a }
-        return FrontSample(embeddings: e, params: params, pose: c.pose,
-                           light: HalfFace.lightIndex(crop, landmarks: c.landmarks), features: f)
+        return FrontSample(embeddings: e, light: HalfFace.lightIndex(crop, landmarks: c.landmarks), features: f)
     }
 
     /// 찍은 사진의 조명 진단. 얼굴을 못 찾으면 nil

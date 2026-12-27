@@ -2,13 +2,10 @@ import Foundation
 
 /// 연구에서 만든 값 (scripts/export_ios.py 가 만드는 coach_params.json).
 public struct CoachParams: Decodable, Sendable {
-    public struct Angle: Decodable, Sendable { let yaw, pitch, roll: Double }
     public struct Feature: Decodable, Sendable { let key, ko: String; let coef, p, mean, sd: Double }
     public struct Concept: Decodable, Sendable { let ko: String; let mean, sd, rho: Double; let text: [Double] }
     let coef: [Double]
     let intercept: Double
-    let g: Angle
-    let lightGamma: Double
     let features: [Feature]
     let concepts: [Concept]
 
@@ -22,36 +19,31 @@ public struct CoachParams: Decodable, Sendable {
     }
 }
 
-/// 정면 프레임 한 장에서 잰 값.
+/// 정면 프레임 한 장에서 잰 값. 판정에는 쓰지 않고 측정 기록의 이유와 빛 경고에만 쓴다.
 public struct FrontSample: Sendable {
-    public var D: Double  // 왼쪽 반쪽 점수 − 오른쪽 반쪽 점수
-    public var pose: HeadPose
     public var light: Double
     public var dE: [Double]  // 왼쪽 반쪽 임베딩 − 오른쪽 반쪽 임베딩
     public var features: [String: Double]
 
-    public init(D: Double, pose: HeadPose, light: Double, dE: [Double], features: [String: Double]) {
-        self.D = D; self.pose = pose; self.light = light; self.dE = dE; self.features = features
+    public init(light: Double, dE: [Double], features: [String: Double]) {
+        self.light = light; self.dE = dE; self.features = features
     }
 
-    /// embeddings: HalfFace.frontComposites 순서(LL, RR 이 세 쌍)
-    public init(embeddings e: [[Float]], params: CoachParams, pose: HeadPose, light: Double, features: [String: Double]) {
-        let s = e.map(params.score)
-        self.init(D: (s[0] - s[1] + s[2] - s[3] + s[4] - s[5]) / 3, pose: pose, light: light,
-                  dE: zip(e[0], e[1]).map { Double($0) - Double($1) }, features: features)
+    /// embeddings: HalfFace.frontComposites 순서(왼쪽 합성, 오른쪽 합성)
+    public init(embeddings e: [[Float]], light: Double, features: [String: Double]) {
+        self.init(light: light, dE: zip(e[0], e[1]).map { Double($0) - Double($1) }, features: features)
     }
 }
 
 public struct Evidence: Codable, Sendable, Equatable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case front, turn, selfie }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case turn, selfie }
     public var kind: Kind
     public var value: Double, se: Double
+    public var z: Double  // 증거의 세기 (돌린 비교는 개인차로 줄인 값, 셀카는 ±2 까지)
     public var sessions: Int
-    public var z: Double { value / se }
 
     public var name: String {
         switch kind {
-        case .front: "정면 반쪽 비교"
         case .turn: "실제로 돌린 비교"
         case .selfie: "고른 셀카 비교"
         }
@@ -73,23 +65,31 @@ public struct AngleTarget: Codable, Sendable, Equatable {
 }
 
 public struct Verdict: Codable, Sendable {
-    public var index: Double  // 왼얼 우세 지수 0~100
-    public var z: Double
+    public var z: Double  // 근거를 합친 왼얼 쪽 증거의 세기
+    public var score: Double  // −100 오얼 ~ 0 ~ +100 왼얼
     public var label: String
     public var evidence: [Evidence]
     public var light: Double
-    public var reasons: [String]
+    public var reasons: [String]  // 판정과 같은 쪽만. 판정과 잘 안 맞아서 화면에는 쓰지 않고 기록에만 남긴다
     public var target: AngleTarget?
     public var habit: String?
     public var habitAgrees: Bool?
     public var warning: String?
 
-    public static func label(for index: Double) -> String {
-        switch index {
-        case 95...: "왼얼사"
-        case ...5: "오얼사"
-        case 84...: "약한 왼얼사"
-        case ...16: "약한 오얼사"
+    /// 약한 판정 이상인가 (조금 기움은 판정이 아님)
+    public var isDecided: Bool { abs(z) >= 1 }
+    /// 차이 거의 없음
+    public var isEven: Bool { abs(z) < 0.5 }
+
+    public static func score(z: Double) -> Double { 100 * erf(z / 2.0.squareRoot()) }
+
+    /// 점수로는 90, 68, 38 이 경계 (docs/scoring_function.md)
+    public static func label(z: Double) -> String {
+        let s = z > 0 ? "왼얼" : "오얼"
+        return switch abs(z) {
+        case 1.6449...: "\(s)사"
+        case 1...: "약한 \(s)사"
+        case 0.5...: "\(s) 쪽으로 조금 기움"
         default: "차이 거의 없음"
         }
     }
@@ -122,7 +122,8 @@ public struct SideJudge: Sendable {
             .map { (yaw: $0.0, score: $0.1) }
     }
 
-    func result() -> (diff: Double, se: Double)? {
+    /// pairs: 같은 각도 구간에서 짝지은 장수
+    func result() -> (diff: Double, se: Double, pairs: Double)? {
         let n = counts
         guard n.left >= minFrames, n.right >= minFrames else { return nil }
         var num = 0.0, den = 0.0, v = 0.0
@@ -135,18 +136,21 @@ public struct SideJudge: Sendable {
             v += w * w * (sL * sL / max(Double(L.count) / Self.autocorr, 1) + sR * sR / max(Double(R.count) / Self.autocorr, 1))
         }
         guard den > 0 else { return nil }
-        return (num / den, v.squareRoot() / den)
+        // 흔들림이나 차이가 정확히 0 이면 파이썬과 같이 0.03
+        return (num / den, v > 0 && num != 0 ? v.squareRoot() / den : 0.03, den)
     }
 }
 
-/// 새 사람 판정: 정면 스캔 → 왼뺨 → 오른뺨 → 결론 (파이썬 coach.py 와 같은 계산).
+/// 새 사람 판정: 정면 스캔 → 왼뺨 → 오른뺨 → 결론.
+/// 파이썬 coach.py 와 같은 계산. 식과 근거는 docs/scoring_function.md, 바꾸면 웹(web/coach.js)까지 함께 바꾼다.
 public struct SideCoach: Sendable {
     public enum Phase: String, Sendable { case front, left, right, done }
-    struct Session: Sendable { var evidence: [Evidence]; var light: Double; var reasons: [String] }
+    struct Session: Sendable { var turn: (value: Double, se: Double)?; var light: Double; var reasons: [String] }
 
-    static let lightGammaFront = -0.085
-    static let tauFront = 0.172 / 2.0.squareRoot(), tauTurn = 0.133 / 2.0.squareRoot()
-    static let weights: [Evidence.Kind: Double] = [.turn: 2, .front: 1, .selfie: 0.5]
+    /// 왼얼 − 오얼 차이가 다시 잴 때 흔들리는 폭과 사람마다 다른 폭 (London 102명)
+    static let tauTurn = 0.114, sdTurn = 0.164
+    static let weights: [Evidence.Kind: Double] = [.turn: 2, .selfie: 0.5]
+    static let sideLight = 0.15, minPairs = 6.0
 
     public let params: CoachParams
     public let frontCount: Int, sideCount: Int
@@ -178,6 +182,15 @@ public struct SideCoach: Sendable {
         }
     }
 
+    /// 오른쪽을 다 찍었는데 왼쪽과 같은 각도의 사진이 모자랄 때, 더 찍어야 할 고개 각도(부호 없음)
+    public var missingAngle: ClosedRange<Double>? {
+        guard phase == .right, judge.counts.right >= sideCount else { return nil }
+        let lack = { (b: Int) in judge.left[b]!.count - (judge.right[b]?.count ?? 0) }
+        guard let b = judge.left.keys.max(by: { (lack($0), $1) < (lack($1), $0) }) else { return nil }
+        let lo = Double(b) * SideJudge.binWidth, r = SideJudge.yawRange
+        return max(lo, r.lowerBound)...min(lo + SideJudge.binWidth, r.upperBound)
+    }
+
     /// 지금 단계에서 이 자세의 프레임을 쓸 수 있는가
     public func wants(_ p: HeadPose) -> Bool {
         switch phase {
@@ -200,8 +213,8 @@ public struct SideCoach: Sendable {
         // 추천 각도를 고르려면 각도 구간이 둘 이상 필요
         if phase == .left, judge.counts.left >= sideCount, judge.left.count >= 2 {
             phase = .right
-        } else if phase == .right, judge.counts.right >= sideCount, judge.right.count >= 2 {
-            finishSession()
+        } else if phase == .right, judge.counts.right >= sideCount, judge.right.count >= 2, turnEvidence() != nil {
+            finishSession()  // 왼쪽과 같은 각도의 사진이 모일 때까지 계속 모은다
         }
     }
 
@@ -222,53 +235,48 @@ public struct SideCoach: Sendable {
         if phase == .done { verdict = conclude() }
     }
 
-    private func sessionEvidence() -> Session {
-        let light = mean(front.map(\.light))
-        var ev = [Evidence]()
-        if !front.isEmpty {
-            let g = params.g
-            let adj = front.map { $0.D - (g.yaw * $0.pose.yaw + g.pitch * $0.pose.pitch + g.roll * $0.pose.roll) }
-            let v = mean(adj) - Self.lightGammaFront * light
-            let seF = adj.count > 1 ? sampleSD(adj) / max(Double(adj.count) / 3, 1).squareRoot() : 0.05
-            ev.append(Evidence(kind: .front, value: v, se: hypot(seF, Self.tauFront), sessions: 1))
-        }
-        if let r = judge.result() {
-            ev.append(Evidence(kind: .turn, value: r.diff - params.lightGamma * light, se: hypot(r.se, Self.tauTurn), sessions: 1))
-        }
-        return Session(evidence: ev, light: light, reasons: reasons())
+    /// 한두 장으로 판정이 정해지지 않게, 짝이 모자라면 nil
+    private func turnEvidence() -> (value: Double, se: Double)? {
+        guard let r = judge.result(), r.pairs >= Self.minPairs else { return nil }
+        return (r.diff, hypot(r.se, Self.tauTurn))
     }
 
-    private func conclude() -> Verdict {
-        var ev = [Evidence]()
-        for k in [Evidence.Kind.front, .turn] {
-            let e = sessions.flatMap(\.evidence).filter { $0.kind == k }
-            guard !e.isEmpty else { continue }
-            let w = e.map { 1 / ($0.se * $0.se) }, sum = w.reduce(0, +)
-            ev.append(Evidence(kind: k, value: zip(w, e).reduce(0) { $0 + $1.0 * $1.1.value } / sum,
-                               se: 1 / sum.squareRoot(), sessions: e.count))
-        }
+    private func sessionEvidence() -> Session {
+        Session(turn: turnEvidence(), light: front.isEmpty ? 0 : mean(front.map(\.light)), reasons: reasons())
+    }
+
+    /// 돌린 비교가 없으면 nil. 셀카만으로는 판정하지 않는다.
+    private func conclude() -> Verdict? {
+        let turns = sessions.compactMap(\.turn)
+        guard !turns.isEmpty else { return nil }
+        let w = turns.map { 1 / ($0.se * $0.se) }, sum = w.reduce(0, +)
+        let value = zip(w, turns).reduce(0) { $0 + $1.0 * $1.1.value } / sum, se = 1 / sum.squareRoot()
+        // 개인차 분포를 함께 써서, Φ(z) 가 "진짜 차이가 왼얼 쪽일 확률"이 되게 한다
+        var ev = [Evidence(kind: .turn, value: value, se: se, z: value / se * Self.sdTurn / hypot(Self.sdTurn, se),
+                           sessions: turns.count)]
         if let s = selfies, let d = s.diff, let se = s.se {
-            ev.append(Evidence(kind: .selfie, value: d, se: se, sessions: 1))
+            // ±2 로 제한하면 셀카가 아무리 크게 차이 나도 판정이 한 단계까지만 바뀐다
+            ev.append(Evidence(kind: .selfie, value: d, se: se, z: max(min(d / se, 2), -2), sessions: 1))
         }
-        let num = ev.reduce(0) { $0 + Self.weights[$1.kind]! * max(min($1.z, 6), -6) }
+        let num = ev.reduce(0) { $0 + Self.weights[$1.kind]! * $1.z }
         let den = ev.reduce(0) { $0 + pow(Self.weights[$1.kind]!, 2) }.squareRoot()
-        let z = den > 0 ? num / den : 0
-        let index = 50 * (1 + erf(z / 2.0.squareRoot()))
+        let z = num / den
         let light = mean(sessions.map(\.light))
-        var v = Verdict(index: index, z: z, label: Verdict.label(for: index), evidence: ev, light: light,
-                        reasons: sessions.last?.reasons ?? [], target: target(index))
+        var v = Verdict(z: z, score: Verdict.score(z: z), label: Verdict.label(z: z), evidence: ev, light: light,
+                        reasons: sessions.last?.reasons ?? [], target: target(left: z >= 0))
+        if !v.isEven { v.reasons = v.reasons.filter { $0.hasPrefix(z > 0 ? "왼쪽" : "오른쪽") } }
         if let s = selfies, s.left + s.right > 0 {
             v.habit = s.left > s.right ? "왼얼" : s.right > s.left ? "오얼" : "반반"
-            v.habitAgrees = (v.habit == "왼얼" && index > 50) || (v.habit == "오얼" && index < 50)
+            v.habitAgrees = (v.habit == "왼얼" && z > 0) || (v.habit == "오얼" && z < 0)
         }
-        if abs(light) > 0.05 {
+        if abs(light) > Self.sideLight {
             v.warning = "빛이 본인 \(light > 0 ? "왼쪽" : "오른쪽")에서 더 들어와서 결과가 달라질 수 있어요. 빛을 정면에서 받고 한 번 더 재 보세요."
         }
         return v
     }
 
-    private func target(_ index: Double) -> AngleTarget? {
-        let side: Double = index >= 50 ? 1 : -1
+    private func target(left: Bool) -> AngleTarget? {
+        let side: Double = left ? 1 : -1
         guard let best = judge.curve.filter({ $0.yaw * side > 0 }).max(by: { $0.score < $1.score }) else { return nil }
         let lo = max(abs(best.yaw) - 2.5, 7), hi = abs(best.yaw) + 2.5
         return AngleTarget(yaw: side > 0 ? lo...hi : -hi ... -lo, score: best.score)

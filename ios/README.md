@@ -23,9 +23,9 @@
 - 보정은 사진에만 적용하고 왼/오얼사 판정 점수에는 쓰지 않는다. 계산식은 파이썬 `khuda_cv/lighting.py` (PR #5) 와 같다. 그 파일이 있어야 `light.json` 시험 정답을 다시 만들 수 있다.
 
 ## 계산과 시험
-- **판정 식은 2026-12-27 이전 것이다.** 파이썬·웹은 새 식으로 바뀌었다. 바꿀 곳: [docs/scoring_function.md](../docs/scoring_function.md)
-- 각도·좌우 특징은 파이썬과 같은 식이다. `cd ios/SideCore && swift test`
+- 판정은 파이썬·웹과 같은 기준 식([docs/scoring_function.md](../docs/scoring_function.md))이다. 식을 바꾸면 셋을 함께 바꾸고 시험 정답을 다시 만든다.
+- 각도·좌우 특징·판정 결과를 파이썬 정답과 비교한다. `cd ios/SideCore && swift test`
 - 시험 정답은 `python scripts/export_ios.py --fixtures` 로 만든다. 공개 사진(NASA)과 가짜 계수만 쓴다.
 - 모델 변환은 torch 2.7 과 coremltools 9 로 확인했다 (torch 2.16 에는 `torch.jit.trace` 가 없어 실패).
-- 판정에서 조명 영향을 뺄 때는 연구와 같은 조명 좌우 지수를 쓴다. ARKit 의 빛 방향과 깊이로 잰 좌우 차이는 측정 기록에만 남기며, 판정에는 넣지 않는다.
+- 조명 좌우 지수는 빛 경고에만 쓰고 판정에서 빼지 않는다. ARKit 의 빛 방향과 깊이로 잰 좌우 차이는 측정 기록에만 남기며, 판정에는 넣지 않는다.
 - 영상의 좌우가 뒤집히면 판정이 반대가 되므로, 앱이 ARKit 이 잰 방향과 계속 비교하고 어긋나면 알린다.

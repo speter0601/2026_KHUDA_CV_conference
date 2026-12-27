@@ -90,11 +90,19 @@ struct CameraPreview: UIViewRepresentable {
 struct MeasureView: View {
     @Environment(AppModel.self) private var app
 
+    /// 왼쪽과 같은 각도의 사진이 모자랄 때
+    private var matchHint: String? {
+        guard let r = app.coach?.missingAngle, let p = app.reading.pose else { return nil }
+        let head = "왼쪽에서 찍은 각도와 맞추면 끝나요. "
+        return head + (-p.yaw < r.lowerBound ? "본인 왼쪽으로 조금 더 돌려 주세요."
+            : -p.yaw > r.upperBound ? "조금 덜 돌려 주세요." : "좋아요, 그대로 있어 주세요.")
+    }
+
     private var guide: (step: String, title: String, detail: String) {
         switch app.coach?.phase ?? .front {
         case .front: ("1 / 3", "정면을 보세요", "카메라를 똑바로 보고 무표정으로 잠시 멈춰 주세요.")
         case .left: ("2 / 3", "왼뺨이 보이게 돌리세요", "고개를 본인 오른쪽으로, 조금씩 여러 각도로 천천히 돌려 주세요.")
-        case .right: ("3 / 3", "오른뺨이 보이게 돌리세요", "고개를 본인 왼쪽으로, 아까와 비슷한 각도까지 돌려 주세요.")
+        case .right: ("3 / 3", "오른뺨이 보이게 돌리세요", matchHint ?? "고개를 본인 왼쪽으로, 아까와 비슷한 각도까지 돌려 주세요.")
         case .done: ("", "끝났어요", "")
         }
     }
@@ -143,23 +151,22 @@ struct ResultView: View {
 
     var body: some View {
         if let v = app.verdict {
-            let color: Color = v.index >= 50 ? .leftSide : .rightSide
+            let color: Color = v.isEven ? .secondary : v.z > 0 ? .leftSide : .rightSide
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("측정 \(app.coach?.sessionCount ?? 1)회 결과").foregroundStyle(.secondary)
-                        Text(v.label).font(.system(size: 44, weight: .bold)).foregroundStyle(color)
-                        Text("왼얼 우세 지수 \(Int(v.index.rounded())) / 100").monospacedDigit()
-                        IndexBar(index: v.index, color: color)
+                        Text(v.label).font(.system(size: 44, weight: .bold)).minimumScaleFactor(0.6).foregroundStyle(v.isEven ? .primary : color)
+                        Text(v.isEven ? "가운데에 가까워요" : "\(v.z > 0 ? "왼얼" : "오얼") 쪽 \(Int(abs(v.score).rounded()))점").monospacedDigit()
+                        ScoreBar(score: v.score, color: color)
+                        Text("가운데가 0점, 양쪽 끝이 100점이에요. 90점부터 왼얼사·오얼사, 68점부터 약한 판정이고, 그보다 낮으면 판정하지 않아요.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let t = v.target {
                         block("추천 각도") { Text(t.text) }
                     }
                     if let c = app.coach?.judge.curve, !c.isEmpty {
                         block("각도별 점수") { CurveChart(curve: c) }
-                    }
-                    if !v.reasons.isEmpty {
-                        block("이런 점이 영향을 줬어요") { ForEach(v.reasons, id: \.self) { Text($0) } }
                     }
                     block("근거") {
                         ForEach(v.evidence, id: \.kind) { e in
@@ -179,7 +186,10 @@ struct ResultView: View {
                         }
                     }
                     if let h = v.habit {
-                        block("평소 습관") { Text("고른 셀카는 \(h)이 많고, 이번 결과와 \(v.habitAgrees == true ? "같아요" : "같지 않아요").") }
+                        block("평소 습관") { 
+                            Text(h == "반반" ? "고른 셀카는 왼얼과 오얼이 반반이에요." : "고른 셀카는 \(h)이 더 많아요."
+                                + (v.isDecided ? " 이번 결과와 \(v.habitAgrees == true ? "같은" : "다른") 쪽이에요." : ""))
+                        }
                     }
                     if let w = v.warning { Label(w, systemImage: "exclamationmark.triangle").foregroundStyle(.yellow).font(.subheadline) }
                     VStack(spacing: 12) {
@@ -214,13 +224,14 @@ struct ResultView: View {
     }
 }
 
-struct IndexBar: View {
-    let index: Double, color: Color
+/// 가운데 0, 왼쪽 끝 오얼 100, 오른쪽 끝 왼얼 100
+struct ScoreBar: View {
+    let score: Double, color: Color
 
     var body: some View {
         VStack(spacing: 4) {
             GeometryReader { g in
-                let x = g.size.width * index / 100, mid = g.size.width / 2
+                let x = g.size.width * (score + 100) / 200, mid = g.size.width / 2
                 ZStack(alignment: .leading) {
                     Capsule().fill(.quaternary)
                     Rectangle().fill(color).frame(width: abs(x - mid)).offset(x: min(x, mid))

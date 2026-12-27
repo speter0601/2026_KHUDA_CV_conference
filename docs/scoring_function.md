@@ -6,7 +6,7 @@
 |---|---|---|
 | 파이썬 (기준) | `khuda_cv/coach.py`, `khuda_cv/judge.py` | 새 식 |
 | 웹 | `web/coach.js` | 새 식 |
-| 아이폰 앱 | `ios/SideCore/Sources/SideCore/SideCoach.swift` | **아직 이전 식.** 아래 "아이폰 앱에서 바꿀 곳" 참고 |
+| 아이폰 앱 | `ios/SideCore/Sources/SideCore/SideCoach.swift` | 새 식 |
 
 사진 한 장의 점수 모델(CLIP ViT-B/16 + SCUT·MEBeauty 회귀, `models/scorer.npz`)은 바뀌지 않았다. 바뀐 것은 여러 장의 점수로 좌우를 판정하는 식이다.
 
@@ -47,11 +47,11 @@
 
 같은 영상으로 비교 (BIWI 01번 녹화 1개, 파이썬): 이전 −75 "약한 오얼사" → 지금 −36 "차이 거의 없음". 두 방식의 차이를 보여 주는 예시일 뿐, 어느 쪽이 맞는지의 근거는 아니다.
 
-## 아이폰 앱에서 바꿀 곳
-`SideCoach.swift` 의 다음 부분과 시험 정답(`scripts/export_ios.py --fixtures` 의 `coach.json`)을 함께 바꿔야 한다. 정답만 다시 만들면 Swift 시험이 실패한다.
-- `sessionEvidence()`: `.front` 근거와 `lightGamma` 보정 빼기, 같은 각도 구간의 짝이 6장 미만이면 비교하지 않기
-- `tauTurn` 0.114, 개인차 0.164 로 z 줄이기, 셀카 z 를 ±2 로 제한
-- `Verdict.label` 을 −100~+100 점수와 네 구간으로, 빛 경고 기준 0.15, 화면의 이유 빼기
+## 아이폰 앱
+- 식, 구간, 빛 경고 기준이 파이썬과 같다. `scripts/export_ios.py --fixtures` 가 만든 정답(`coach.json`, 8가지 상황)과 Swift 시험이 비교한다.
+- 화면에는 이유를 보이지 않고 측정 기록 파일에만 남긴다.
+- 옆얼굴 사진은 웹처럼 0.12초 이상 간격으로 모은다. 양쪽에서 같은 각도의 사진이 6장 모이지 않으면 끝내지 않고 어느 각도가 모자란지 알려 준다.
+- 웹에만 있는 것: 3D 얼굴 지도, 위아래 각도, 부위 비교, 감은 눈 빼기.
 
 ## 한계
 - 0.114 는 같은 스튜디오에서 표정만 바꾼 값이다. 날짜·장소가 바뀌면 더 클 수 있어 팀원 반복 촬영으로 다시 재야 한다.

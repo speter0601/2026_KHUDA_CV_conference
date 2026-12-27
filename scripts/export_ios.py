@@ -5,7 +5,7 @@
 
 결과 (ios/SelfieSide/Resources/, 데이터셋 파생값이라 git 제외):
   ScorerEncoder.mlpackage  정렬 크롭 224x224 RGB → L2 정규화 CLIP 임베딩 512 (정규화 포함, float16)
-  coach_params.json        점수 회귀, 각도 함수 g, 얼굴 함수 f, 조명 보정, 개념 30개의 문장 임베딩
+  coach_params.json        점수 회귀, 얼굴 함수 f, 개념 30개의 문장 임베딩
   face_landmarker.task     연구와 같은 MediaPipe 모델
 시험용 정답은 공개 사진(NASA 우주비행사, scikit-image 내장)과 가짜 계수로 만들어 git 에 올려도 된다.
 """
@@ -16,7 +16,9 @@ import base64
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -24,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from khuda_cv.crop import align_crop  # noqa: E402
-from khuda_cv.face import FaceAnalyzer, asymmetry_features, euler_from_matrix  # noqa: E402
+from khuda_cv.face import FaceAnalyzer, asymmetry_features, euler_from_matrix, imwrite  # noqa: E402
 from khuda_cv.halfface import (FEATURE_KO, _half_brightness, appearance_features, composites,  # noqa: E402
                                mask_outside_face, side_features)
 from khuda_cv.scorer import BeautyScorer, embed  # noqa: E402
@@ -80,7 +82,6 @@ def export_params(sc: BeautyScorer):
 def coach_params(coef, intercept, fn, T) -> dict:
     return {
         "coef": np.asarray(coef).tolist(), "intercept": float(intercept),
-        "g": {k: float(fn["g"][k]) for k in ("yaw", "pitch", "roll")}, "lightGamma": float(fn["light_gamma"]),
         "features": [{"key": k, "ko": FEATURE_KO.get(k, k), "coef": float(b), "p": float(fn["f"]["p"][k]),
                       "mean": float(fn["f"]["mean"][k]), "sd": float(fn["f"]["sd"][k])}
                      for k, b in fn["f"]["coef"].items()],
@@ -145,21 +146,32 @@ def coach_fixture():
 
     rng = np.random.default_rng(7)
     keys = ["eye_open", "mouth_corner", "L_mean", "redness"]
-    fn = {"g": {"yaw": -0.03, "pitch": 0.001, "roll": -0.002}, "light_gamma": 0.11,
-          "f": {"coef": dict(zip(keys, [0.02, -0.015, 0.03, 0.01])), "p": dict(zip(keys, [0.01, 0.02, 0.001, 0.3])),
+    fn = {"f": {"coef": dict(zip(keys, [0.02, -0.015, 0.03, 0.01])), "p": dict(zip(keys, [0.01, 0.02, 0.001, 0.3])),
                 "mean": dict.fromkeys(keys, 0.01), "sd": dict.fromkeys(keys, 0.05)},
           "concepts": [{"ko": f"개념{i}", "mean": 0.0, "sd": 0.02, "rho": r} for i, r in enumerate([0.3, -0.2, 0.05])]}
     T = rng.normal(size=(3, 8))
     T /= np.linalg.norm(T, axis=1, keepdims=True)
+    face = rng.uniform(50, 150, (468, 2))
     cases = []
-    for shift, n_sess in [(0.12, 1), (-0.2, 2), (0.0, 1), (0.05, 2)]:
+    # (왼얼 − 오얼 차이, 측정 횟수, 빛 좌우 지수, 셀카에서 왼얼 − 오얼 차이)
+    for shift, n_sess, light, selfie in [(0.6, 1, 0, None), (-0.45, 2, 0, None), (0.22, 1, 0.3, None), (-0.12, 1, 0, None),
+                                         (0.0, 1, -0.3, None), (0.15, 1, 0, 0.9), (-0.25, 2, 0, 0.12), (0.1, 1, 0, -0.9)]:
         c = object.__new__(SideCoach)
         c.fn, c.T, c.n_side, c.n_front, c.selfie = fn, T, 24, 8, None
+        photos = []
+        if selfie is not None:  # 사진 대신 정한 각도와 점수를 돌려주는 가짜 모델로 셀카 분석을 실행
+            photos = [[float(s * rng.uniform(8, 30)), float(rng.normal(3 + s * selfie / 2, 0.15))]
+                      for s, n in ((1, 5), (-1, 3)) for _ in range(n)] + [[2.0, 3.0]]
+            yaws, scores = (iter([p[k] for p in photos]) for k in (0, 1))
+            c.sc = SimpleNamespace(score=lambda im: [next(scores)])
+            fa = SimpleNamespace(analyze=lambda im: SimpleNamespace(yaw=next(yaws), landmarks_px=face))
+            with tempfile.TemporaryDirectory() as d:
+                for k in range(len(photos)):
+                    imwrite(Path(d) / f"{k:02}.png", np.zeros((200, 200, 3), np.uint8))
+                c.analyze_selfies(d, fa)
         c.sessions, sess_in = [], []
         for _ in range(n_sess):
-            front = [{"D": float(rng.normal(shift, 0.05)), "yaw": float(rng.uniform(-5, 5)),
-                      "pitch": float(rng.uniform(-8, 8)), "roll": float(rng.uniform(-3, 3)),
-                      "light": float(rng.normal(0.04, 0.05)), "dE": rng.normal(0, 0.03, 8),
+            front = [{"light": float(rng.normal(light, 0.05)), "dE": rng.normal(0, 0.03, 8),
                       "feats": {k: float(rng.normal(0, 0.05)) for k in keys}} for _ in range(8)]
             turn = [[float(s * rng.uniform(7, 34)), float(rng.uniform(-15, 15)), float(rng.normal(3 + s * shift / 2, 0.08))]
                     for s in (1, -1) for _ in range(26)]
@@ -170,10 +182,11 @@ def coach_fixture():
             c.sessions.append(c._session_evidence())
             sess_in.append({"front": [{**f, "dE": f["dE"].tolist()} for f in front], "turn": turn})
         r = c.finalize()
-        cases.append({"sessions": sess_in, "expected": {
-            "index": r["index_left"], "z": r["z"], "verdict": r["verdict"], "light": r["light_LR"],
-            "reasons": r["reasons"], "bestAngle": r["best_angle"],
-            "evidence": {k: [e["value"], e["se"]] for k, e in r["evidence"].items()}}})
+        cases.append({"sessions": sess_in, "selfies": photos, "expected": {
+            "score": r["score"], "z": r["z"], "verdict": r["verdict"], "light": r["light_LR"],
+            "reasons": r["reasons"], "bestAngle": r["best_angle"], "warning": "warning" in r,
+            "habit": r.get("habit"), "habitAgree": r.get("habit_agree"),
+            "evidence": {k: [e["value"], e["se"], e["z"]] for k, e in r["evidence"].items()}}})
     json.dump({"params": coach_params(np.zeros(8), 0.0, fn, T), "cases": cases},
               open(FIX / "coach.json", "w"), ensure_ascii=False)
     # 회전 행렬 → 각도

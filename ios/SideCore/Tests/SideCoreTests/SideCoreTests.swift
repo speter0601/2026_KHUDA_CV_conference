@@ -14,16 +14,18 @@ final class SideCoreTests: XCTestCase {
         let embedding: [Double]
     }
     struct CoachFixture: Decodable {
-        struct Front: Decodable { let D, yaw, pitch, roll, light: Double; let dE: [Double]; let feats: [String: Double] }
+        struct Front: Decodable { let light: Double; let dE: [Double]; let feats: [String: Double] }
         struct Session: Decodable { let front: [Front]; let turn: [[Double]] }
         struct Expected: Decodable {
-            let index, z, light: Double
+            let score, z, light: Double
             let verdict: String
             let reasons: [String]
-            let bestAngle: String?
+            let bestAngle, habit: String?
+            let habitAgree: Bool?
+            let warning: Bool
             let evidence: [String: [Double]]
         }
-        struct Case: Decodable { let sessions: [Session]; let expected: Expected }
+        struct Case: Decodable { let sessions: [Session]; let selfies: [[Double]]; let expected: Expected }
         let params: CoachParams
         let cases: [Case]
     }
@@ -61,7 +63,7 @@ final class SideCoreTests: XCTestCase {
         assertClose(rr, f.RR, mean: 0.6, "오른쪽 합성")
         assertClose(HalfFace.maskOutsideFace(ll, landmarks: lm), f.maskedLL, mean: 0.8, "얼굴 밖 가림")
         XCTAssertEqual(HalfFace.lightIndex(crop, landmarks: lm), f.light, accuracy: 0.004)
-        XCTAssertEqual(HalfFace.frontComposites(crop, landmarks: lm).count, 6)
+        XCTAssertEqual(HalfFace.frontComposites(crop, landmarks: lm).count, 2)
 
         let got = HalfFace.sideFeatures(landmarks: lm, crop: crop)
             .merging(HalfFace.appearanceFeatures(crop, landmarks: lm)) { a, _ in a }
@@ -128,26 +130,31 @@ final class SideCoreTests: XCTestCase {
         let f = try load("coach", CoachFixture.self)
         for c in f.cases {
             var coach = SideCoach(params: f.params)
+            if !c.selfies.isEmpty { coach.set(selfies: SelfieSummary(photos: c.selfies.map { ($0[0], $0[1]) })) }
             for (i, s) in c.sessions.enumerated() {
                 if i > 0 { coach.reset(keepSessions: true) }
                 coach.load(front: s.front.map {
-                    FrontSample(D: $0.D, pose: HeadPose(yaw: $0.yaw, pitch: $0.pitch, roll: $0.roll), light: $0.light,
-                                dE: $0.dE, features: $0.feats)
+                    FrontSample(light: $0.light, dE: $0.dE, features: $0.feats)
                 }, turn: s.turn.map { (HeadPose(yaw: $0[0], pitch: $0[1], roll: 0), $0[2]) })
                 coach.finishSession()
             }
             let v = try XCTUnwrap(coach.verdict), e = c.expected
-            XCTAssertEqual(v.index, e.index, accuracy: 1e-6)
+            print("[판정] 파이썬 \(e.verdict) \(e.score) 스위프트 \(v.label) \(v.score)")
+            XCTAssertEqual(v.score, e.score, accuracy: 1e-6)
             XCTAssertEqual(v.z, e.z, accuracy: 1e-8)
             XCTAssertEqual(v.label, e.verdict)
             XCTAssertEqual(v.light, e.light, accuracy: 1e-9)
             XCTAssertEqual(v.reasons, e.reasons)
             XCTAssertEqual(v.target?.text, e.bestAngle)
+            XCTAssertEqual(v.habit, e.habit)
+            XCTAssertEqual(v.habitAgrees, e.habitAgree)
+            XCTAssertEqual(v.warning != nil, e.warning)
             XCTAssertEqual(v.evidence.count, e.evidence.count)
             for x in v.evidence {
                 let want = try XCTUnwrap(e.evidence[x.kind.rawValue])
                 XCTAssertEqual(x.value, want[0], accuracy: 1e-9)
                 XCTAssertEqual(x.se, want[1], accuracy: 1e-9)
+                XCTAssertEqual(x.z, want[2], accuracy: 1e-8)
             }
         }
     }
@@ -158,15 +165,33 @@ final class SideCoreTests: XCTestCase {
         let s = f.cases[0].sessions[0]
         XCTAssertFalse(coach.wants(HeadPose(yaw: 15, pitch: 0, roll: 0)))
         for x in s.front {
-            coach.add(front: FrontSample(D: x.D, pose: HeadPose(yaw: x.yaw, pitch: x.pitch, roll: x.roll), light: x.light,
-                                         dE: x.dE, features: x.feats))
+            coach.add(front: FrontSample(light: x.light, dE: x.dE, features: x.feats))
         }
         XCTAssertEqual(coach.phase, .left)
+        XCTAssertNil(coach.verdict)
         for i in 0..<24 { coach.add(turn: HeadPose(yaw: 8 + Double(i % 20), pitch: 0, roll: 0), score: 3.2) }
         XCTAssertEqual(coach.phase, .right)
         for i in 0..<24 { coach.add(turn: HeadPose(yaw: -8 - Double(i % 20), pitch: 0, roll: 0), score: 3) }
         XCTAssertEqual(coach.phase, .done)
         XCTAssertNotNil(coach.verdict)
+    }
+
+    /// 파이썬 `python -m khuda_cv.coach` 의 점검과 같은 상황
+    func testNeedsSameAngles() throws {
+        var coach = SideCoach(params: try load("coach", CoachFixture.self).params)
+        coach.set(selfies: SelfieSummary(photos: [(10, 3.7), (10, 3.7), (-10, 3), (-10, 3)]))
+        for _ in 0..<8 { coach.add(front: FrontSample(light: 0, dE: [Double](repeating: 0, count: 8), features: [:])) }
+        func turn(_ yaws: [Double]) { for y in yaws { coach.add(turn: HeadPose(yaw: y, pitch: 0, roll: 0), score: 3) } }
+        turn((0..<24).map { 8 + 6 * Double($0) / 23 })
+        XCTAssertNil(coach.missingAngle)
+        turn((0..<30).map { -21 - 13 * Double($0) / 29 })
+        XCTAssertEqual(coach.missingAngle, 10...15)
+        turn([Double](repeating: -12, count: 5))
+        XCTAssertEqual(coach.phase, .right, "같은 각도의 사진이 모자라면 셀카가 있어도 판정하지 않는다")
+        XCTAssertNil(coach.verdict)
+        turn([-12])
+        XCTAssertEqual(coach.phase, .done)
+        XCTAssertEqual(coach.verdict?.label, "차이 거의 없음", "셀카만으로 판정이 생기지 않는다")
     }
 
     func testDepthAsymmetry() throws {
