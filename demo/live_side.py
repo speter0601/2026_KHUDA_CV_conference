@@ -151,62 +151,82 @@ def open_camera(index: int, width: int, strict: bool = False):
     return None
 
 
-CAMERA_CHOICE = Path(__file__).resolve().parent.parent / "outputs" / "camera_choice.txt"
+_SKIP = ("iphone", "desk view", "데스크", "capture screen", "화면")
+_BUILTIN = ("facetime", "built-in", "macbook", "내장")
+
+# OpenCV(macOS)는 카메라를 [video 기기 + muxed 기기]를 uniqueID 순으로 정렬해 번호를 매긴다
+# (opencv/modules/videoio/src/cap_avfoundation_mac.mm). ffmpeg 목록 순서와 다르고, 아이폰이
+# 연결되거나 빠지면 번호가 바뀐다. 그래서 같은 방식으로 정렬한 이름 목록을 만들어 내장 카메라 번호를 찾는다.
+_SWIFT = r"""
+import AVFoundation
+var d = AVCaptureDevice.devices(for: .video) + AVCaptureDevice.devices(for: .muxed)
+d.sort { ($0.uniqueID as NSString).compare($1.uniqueID) == .orderedAscending }
+for x in d { print(x.uniqueID + "\t" + x.localizedName) }
+"""
 
 
 def _camera_names() -> list[str]:
-    """macOS 카메라 이름 (AVFoundation 순서). ffmpeg 가 있으면 그 목록, 없으면 빈 목록."""
+    """OpenCV 번호 순서와 같은 macOS 카메라 이름 목록. 알 수 없으면 빈 목록."""
+    if sys.platform != "darwin":
+        return []
+    try:  # pyobjc 가 있으면 바로
+        from AVFoundation import AVCaptureDevice, AVMediaTypeMuxed, AVMediaTypeVideo  # type: ignore
+        devs = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeVideo)) + \
+            list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeMuxed))
+        devs.sort(key=lambda d: str(d.uniqueID()))
+        return [str(d.localizedName()) for d in devs]
+    except Exception:
+        pass
     import shutil
     import subprocess
-    if sys.platform != "darwin" or not shutil.which("ffmpeg"):
+    import tempfile
+    if not shutil.which("swift"):
         return []
     try:
-        out = subprocess.run(["ffmpeg", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
-                             capture_output=True, text=True, timeout=5).stderr
+        with tempfile.NamedTemporaryFile("w", suffix=".swift", delete=False) as f:
+            f.write(_SWIFT)
+        out = subprocess.run(["swift", f.name], capture_output=True, text=True, timeout=60).stdout
+        return [ln.split("\t", 1)[1] for ln in out.splitlines() if "\t" in ln]
     except Exception:
         return []
-    names, video = [], False
-    for line in out.splitlines():
-        if "video devices" in line:
-            video = True
-        elif "audio devices" in line:
-            break
-        elif video and "] [" in line:
-            names.append(line.split("] ", 2)[-1].strip())
-    return names
+
+
+def _is_builtin(name: str) -> bool:
+    n = name.lower()
+    return any(k in n for k in _BUILTIN) and not any(k in n for k in _SKIP)
 
 
 def choose_camera(width: int, pick: bool = False):
-    """노트북 내장 카메라를 기본으로. 아이폰(연속성 카메라)이 0번을 차지해도 내장 카메라를 고름.
+    """노트북 내장 카메라 번호를 고른다. 아이폰(연속성 카메라)·데스크뷰는 쓰지 않는다.
 
-    1) --camera 로 번호를 주면 그 번호  2) 전에 고른 번호(outputs/camera_choice.txt)
-    3) 이름으로 판단 (ffmpeg 있을 때: 'FaceTime'·'Built-in'·'MacBook' = 내장, 'iPhone' 제외)
-    4) 그래도 모르면 켜지는 카메라들을 한 화면에 보여 주고 숫자 키로 고르게 함 → 저장
+    1) OpenCV 와 같은 순서의 이름 목록에서 내장 카메라('MacBook'·'FaceTime'·'Built-in')를 찾음
+       (번호가 아니라 이름으로 찾으므로 아이폰이 연결돼 번호가 바뀌어도 맞음)
+    2) 이름을 못 읽으면 켜지는 카메라들을 한 화면에 보여 주고 숫자 키로 고르게 함 (--pick-camera 도 같음)
     """
     names = _camera_names()
     if names:
-        print("[camera] 목록:", ", ".join(f"{i}: {n}" for i, n in enumerate(names)))
-    if not pick and CAMERA_CHOICE.exists():
-        idx = int(CAMERA_CHOICE.read_text().strip())
-        print(f"[camera] 저장된 선택 {idx}번 사용 (바꾸려면 --pick-camera)")
-        return idx
-    if not pick and names:
-        builtin = [i for i, n in enumerate(names) if any(k in n.lower() for k in ("facetime", "built-in", "macbook"))
-                   and "iphone" not in n.lower()]
-        if builtin:
-            print(f"[camera] 내장 카메라 자동 선택: {builtin[0]}번 ({names[builtin[0]]})")
+        print("[camera] 목록(OpenCV 번호):", ", ".join(f"{i}: {n}" for i, n in enumerate(names)))
+        builtin = [i for i, n in enumerate(names) if _is_builtin(n)]
+        if builtin and not pick:
+            print(f"[camera] 노트북 내장 카메라 사용: {builtin[0]}번 ({names[builtin[0]]})")
             return builtin[0]
-    # 화면으로 고르기
+        if not builtin:
+            print("[camera] 목록에서 내장 카메라 이름을 못 찾음 → 화면으로 고르기")
+    else:
+        print("[camera] 카메라 이름을 읽지 못함 → 화면으로 고르기")
+    # 화면으로 고르기 (이름 목록이 있으면 아이폰·데스크뷰는 빼고 보여 줌)
     be = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
     found = []
-    for idx in range(5):
+    for idx in range(len(names) if names else 5):
+        if names and any(k in names[idx].lower() for k in _SKIP):
+            continue
         cap = cv2.VideoCapture(idx, be)
         if not cap.isOpened():
             cap.release()
             continue
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         frame = None
-        for _ in range(30):
+        for _ in range(40):
             ok, f = cap.read()
             if ok and f is not None and f[::8, ::8].mean() > 8:
                 frame = f
@@ -216,19 +236,18 @@ def choose_camera(width: int, pick: bool = False):
         if frame is not None:
             found.append((idx, frame))
     if not found:
+        print("[camera] 켜지는 카메라가 없음. 시스템 설정 > 개인정보 보호 > 카메라에서 터미널/VS Code 허용, 다른 앱(Zoom 등)이 카메라를 쓰는지 확인")
         return 0
     if len(found) == 1:
         return found[0][0]
     tiles = []
     for k, (idx, f) in enumerate(found):
-        t = cv2.resize(f, (480, int(480 * f.shape[0] / f.shape[1])))
-        t = cv2.resize(t, (480, 360))
+        t = cv2.resize(f, (480, 360))
         label = f"{k + 1}: camera {idx}" + (f" {names[idx]}" if idx < len(names) else "")
         cv2.putText(t, label, (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 255), 2, cv2.LINE_AA)
         tiles.append(t)
-    grid = np.hstack(tiles)
     win = "Choose camera: press 1-%d" % len(found)
-    cv2.imshow(win, grid)
+    cv2.imshow(win, np.hstack(tiles))
     print(f"[camera] 창에서 노트북 카메라 화면의 숫자 키(1~{len(found)})를 누르세요")
     choice = found[0][0]
     while True:
@@ -239,9 +258,6 @@ def choose_camera(width: int, pick: bool = False):
         if key in (27, ord("q")):
             break
     cv2.destroyWindow(win)
-    CAMERA_CHOICE.parent.mkdir(parents=True, exist_ok=True)
-    CAMERA_CHOICE.write_text(str(choice))
-    print(f"[camera] {choice}번 저장 (다음부터 자동 사용)")
     return choice
 
 
