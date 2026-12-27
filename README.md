@@ -37,6 +37,7 @@ for khuda_cv conference datasets, and for developers
 | `scripts/run_kface_full.py` | **K-Face 전체 데이터 한 줄 분석** (RQ1·V5·RQ2, 함수 검증, 반쪽 비교) |
 | `scripts/halfonly_compare.py`, `retrain_half_heads.py` | 데이터 증강 비교: 반쪽만 vs 반쪽 합성 (재학습 포함) |
 | `ios/` | 아이폰 앱: 판정부터 추천 각도 촬영까지 (`ios/README.md`) |
+| `scripts/validate_celeb.py`, `validate_celeb_compare.py` | 알려진 왼얼사·오얼사 연예인으로 외부 확인 ([결과](docs/celebrity_check.md)) |
 | `scripts/export_ios.py` | 아이폰 앱용 모델·파라미터 내보내기 |
 | `docs/scoring_function.md` | **기준 채점 함수**: 판정 식, 이전과 달라진 점, 버전별 적용 상태 |
 | `docs/dev_log.md` | 개발 일지 (날짜별 결정·실패·해결·수치) |

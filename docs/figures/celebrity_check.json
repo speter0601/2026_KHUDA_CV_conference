@@ -1,0 +1,164 @@
+{
+ "controls": {
+  "n": 60,
+  "diff_mean": -0.018900000000000004,
+  "diff_sd": 0.15182305825186487,
+  "left_pct": 36.666666666666664,
+  "shown_left_mean": 0.5274174007087072,
+  "shown_left_sd": 0.08474263369044903,
+  "shown_left_range": [
+   0.3157894736842105,
+   0.7380952380952381
+  ],
+  "corr_diff_vs_shown": 0.01704224298714349,
+  "verdicts": {
+   "약한 오얼사": 5,
+   "왼얼사": 1,
+   "차이 거의 없음": 37,
+   "왼얼 쪽으로 조금 기움": 7,
+   "오얼 쪽으로 조금 기움": 8,
+   "약한 왼얼사": 2
+  }
+ },
+ "known": [
+  {
+   "name": "Ariana_Grande",
+   "n_left": 209,
+   "n_right": 41,
+   "diff": -0.0986,
+   "se_photo": 0.0627,
+   "score": -44.8,
+   "verdict": "오얼 쪽으로 조금 기움",
+   "known": "left",
+   "basis": "관계자·언론 보도",
+   "shown_left": 0.8275862068965517,
+   "n_pose": 377,
+   "model_match": false,
+   "ctl_pctl": 28.333333333333332,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 0.0
+  },
+  {
+   "name": "Barbara_Walters",
+   "n_left": 0,
+   "n_right": 1,
+   "known": "left",
+   "basis": "본인 발언",
+   "shown_left": 0.5,
+   "n_pose": 2
+  },
+  {
+   "name": "Barbra_Streisand",
+   "n_left": 281,
+   "n_right": 50,
+   "diff": 0.0157,
+   "se_photo": 0.0803,
+   "score": 6.9,
+   "verdict": "차이 거의 없음",
+   "known": "left",
+   "basis": "언론 보도",
+   "shown_left": 0.8463611859838275,
+   "n_pose": 371,
+   "model_match": true,
+   "ctl_pctl": 66.66666666666666,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 0.0
+  },
+  {
+   "name": "Brian_Williams",
+   "n_left": 1,
+   "n_right": 1,
+   "known": "right",
+   "basis": "언론 관찰",
+   "shown_left": 0.5,
+   "n_pose": 2
+  },
+  {
+   "name": "Ji-hyun_Jun",
+   "n_left": 5,
+   "n_right": 2,
+   "known": "left",
+   "basis": "촬영감독 발언",
+   "shown_left": 0.6666666666666666,
+   "n_pose": 9
+  },
+  {
+   "name": "Lee_Min-jung",
+   "n_left": 16,
+   "n_right": 202,
+   "diff": -0.0751,
+   "se_photo": 0.0915,
+   "score": -29.8,
+   "verdict": "차이 거의 없음",
+   "known": "right",
+   "basis": "사진 분포 관찰(기사)",
+   "shown_left": 0.0784313725490196,
+   "n_pose": 255,
+   "model_match": true,
+   "ctl_pctl": 35.0,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 0.0
+  },
+  {
+   "name": "Mariah_Carey",
+   "n_left": 7,
+   "n_right": 31,
+   "diff": -0.2285,
+   "se_photo": 0.1246,
+   "score": -65.4,
+   "verdict": "오얼 쪽으로 조금 기움",
+   "known": "right",
+   "basis": "본인 발언",
+   "shown_left": 0.14285714285714285,
+   "n_pose": 49,
+   "model_match": true,
+   "ctl_pctl": 3.3333333333333335,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 0.0
+  },
+  {
+   "name": "Oh_Yoon-ah",
+   "n_left": 31,
+   "n_right": 96,
+   "diff": 0.0087,
+   "se_photo": 0.0776,
+   "score": 3.8,
+   "verdict": "차이 거의 없음",
+   "known": "right",
+   "basis": "본인 발언",
+   "shown_left": 0.25925925925925924,
+   "n_pose": 135,
+   "model_match": false,
+   "ctl_pctl": 66.66666666666666,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 0.0
+  },
+  {
+   "name": "Seth_Meyers",
+   "n_left": 14,
+   "n_right": 9,
+   "diff": 0.2256,
+   "se_photo": 0.1078,
+   "score": 70.1,
+   "verdict": "약한 왼얼사",
+   "known": "left",
+   "basis": "본인 발언(간접)",
+   "shown_left": 0.7058823529411765,
+   "n_pose": 34,
+   "model_match": true,
+   "ctl_pctl": 93.33333333333333,
+   "shown_match": true,
+   "shown_ctl_as_extreme": 3.3333333333333335
+  }
+ ],
+ "model_match": {
+  "hit": 4,
+  "n": 6,
+  "p_chance": 0.34375
+ },
+ "shown_match": {
+  "hit": 6,
+  "n": 6,
+  "p_chance": 0.015625
+ }
+}
